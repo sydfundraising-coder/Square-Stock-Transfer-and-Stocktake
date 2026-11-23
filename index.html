@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.11.21-2';
+const APP_VERSION='2026.11.23-1';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -6351,12 +6351,15 @@ function vCatalog(v){
   v.innerHTML=`<div class="banner info">${svg(I.sync,17)}<div>${S.items.length} items · stock &amp; storage per centre. <b>CW available</b> = Central Warehouse stock after what’s reserved for transfer requests; <b>CW on order</b> = coming in on supplier orders${catCentre&&!isHub(catCentre)?'; <b>Your allocation left</b> = your share of CW stock you can still request':''}.</div></div>
     <div class="toolbar"><div class="search">${svg(I.search,16)}<input id="q" placeholder="Search name or SKU…" value="${esc(catSearch)}"></div>
       <select class="filter" id="cen" title="Centre">${cenOpts}</select>
-      <select class="filter" id="c">${cats.map(c=>`<option value="${c}">${c==='all'?'All categories':esc(c)}</option>`).join('')}<option value="__noppc">⚠ No packets / box set (${S.items.filter(i=>!nonStock(i)&&!(i.pack_per_carton>0)).length})</option></select>
+      <select class="filter" id="c">${cats.map(c=>`<option value="${c}">${c==='all'?'All categories':esc(c)}</option>`).join('')}</select>
+      ${(()=>{const n=noPpcItems().length;return `<button class="btn${catNoPpc?' primary':''}" id="cat-noppc" title="Items with no packets per box can’t be transferred, ordered or invoiced — show just those so you can fill them in">${svg(I.alert,15)} No packets / box${n?` <span class="tag" style="${catNoPpc?'background:rgba(255,255,255,.25);color:inherit':'background:var(--warn-soft,#fff4e0);color:var(--warn,#b26a00)'}">${n}</span>`:' ✓'}</button>`;})()}
       <div class="spacer"></div>
       ${hasX('catalog.edit')?`<button class="btn" id="cat-nonstock">${svg(I.catalog,15)} Non-stock categories</button>`:''}${HELPER?'':`<button class="btn" id="cat-areas">${svg(I.location,15)} Areas &amp; aisles</button>`}<button class="btn" data-route="labels">${svg(I.receipt,15)} Shelf labels</button><button class="btn" id="cat-csv">${svg(I.receipt,15)} CSV</button><button class="btn" id="cat-xls">${svg(I.receipt,15)} Excel</button>
       ${natX('catalog.edit')?`<button class="btn" id="cat-import">${svg(I.receipt,15)} Import cost / carton</button><button class="btn" id="cat-clean">${svg(I.check,15)} Clean up catalogue</button>`:''}
       ${can('sync.run')?`<button class="btn" data-act="sync">${svg(I.sync,16)} Sync now</button>`:''}</div><div id="list"></div>`;
+  if(catCat==='__noppc'){catCat='all';catNoPpc=true;}
   document.getElementById('c').value=catCat;
+  document.getElementById('cat-noppc').onclick=()=>{catNoPpc=!catNoPpc;vCatalog(v);};
   const cenSel=document.getElementById('cen');cenSel.value=catCentre;cenSel.onchange=e=>{catCentre=e.target.value;catList();};
   document.getElementById('q').oninput=e=>{catSearch=e.target.value;catList();};
   document.getElementById('c').onchange=e=>{catCat=e.target.value;catList();};
@@ -6676,9 +6679,11 @@ async function ccApply(ids,hide,reason){
   S.items=(S.allItems||S.items).filter(itemInMyRange);
   ccSel=new Set();renderCleanup();try{if(document.getElementById('list'))catList();}catch(e){}
 }
+let catNoPpc=false;   // "No packets / box" filter (works together with category, centre and search)
+const noPpcItems=()=>S.items.filter(i=>!nonStock(i)&&!i.hidden&&i.active!==false&&!(i.pack_per_carton>0));
 function catFiltered(){
   const q=catSearch.toLowerCase();let list=S.items.filter(i=>!nonStock(i));   // non-stock (sales-only) categories aren't listed
-  if(catCat==='__noppc')list=list.filter(i=>!(i.pack_per_carton>0));
+  if(catNoPpc||catCat==='__noppc')list=list.filter(i=>!(i.pack_per_carton>0)&&!i.hidden&&i.active!==false);
   if(catCentre)list=list.filter(i=>sellsAt(i,catCentre)||onHand(catCentre,i.id)>0);   // that centre's range (hubs: everything)
   if(catCat!=='all'&&catCat!=='__noppc')list=list.filter(i=>i.category===catCat);
   if(q)list=list.filter(i=>i.name.toLowerCase().includes(q)||(i.sku||'').toLowerCase().includes(q));
