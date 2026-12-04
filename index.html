@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.02-2';
+const APP_VERSION='2026.12.04-1';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -4121,7 +4121,12 @@ async function openTfExcluded(){
     await tfExclLoad();closeOverlay();toast(on.length+' non-stock categor'+(on.length===1?'y':'ies')+' saved');renderView();};
 }
 /* ---- "not in stock at the sending centre when requested" ---- */
-const tlShortTag=(l,t,it)=>{const sh=+l.short_at_request||0;if(!sh||!t||!['draft','requested','approved','picked'].includes(t.status))return '';const pc=ppc(it);
+const tlShortTag=(l,t,it)=>tlSubTag(l,t)+tlShortTag0(l,t,it),
+tlSubTag=(l,t)=>{if(!l||!t)return '';const ls=t.lines||[];
+  if(l.substitute_for){const o=ls.find(x=>x.id===l.substitute_for);return `<div class="tl-short" style="color:var(--accent-ink,#0b6b63)">${svg(I.transfer||I.sync,12)} Sent instead of <b>${esc(o?item(o.item_id).name:'a requested item')}</b></div>`;}
+  if(l.added_by_sender)return `<div class="tl-short" style="color:var(--accent-ink,#0b6b63)">${svg(I.plus,12)} Extra item added by the sender</div>`;
+  const r=ls.find(x=>x.substitute_for===l.id);return r?`<div class="tl-short" style="color:var(--muted)">${svg(I.transfer||I.sync,12)} Replaced by <b>${esc(item(r.item_id).name)}</b> — not sent</div>`:'';},
+tlShortTag0=(l,t,it)=>{const sh=+l.short_at_request||0;if(!sh||!t||!['draft','requested','approved','picked'].includes(t.status))return '';const pc=ppc(it);
   return `<div class="tl-short" title="When this was requested the sending centre had ${pc?boxDec(+l.avail_at_request||0,it)+' boxes':(+l.avail_at_request||0)} available">${svg(I.alert,12)} Not in stock when requested — ${pc?pk2boxWhole(sh,it)+' bx':sh} short, may not be sent</div>`;};
 /* report: items requested on transfers that the sending centre didn't have */
 let tsDays=90;
@@ -4257,7 +4262,7 @@ function openPicking(id){
   sb.rpc('centre_stock',{p_loc:t.from_location}).then(({data})=>{pkSrc={loc:t.from_location,onhand:{}};(data||[]).forEach(r=>{pkSrc.onhand[r.item_id]=r.on_hand;});renderPkList(t);}).catch(()=>{});
   const camOk=('BarcodeDetector' in window);
   const head=`<div class="banner info">${svg(I.box,17)}<div><b>Picking for ${esc(loc(t.to_location).name)}.</b> Enter the number of <b>boxes</b> you're sending — <b>0 if not sending</b>. Enter what you’re sending now — leave a line <b>blank</b> to not send it this time — then <b>Complete picking</b>; anything not sent can go on a <b>back order</b>. Dispatch comes later, when the freight company collects it.</div></div>
-    <div style="display:flex;gap:8px;margin-bottom:12px"><div class="search" style="flex:1;max-width:none">${svg(I.search,16)}<input id="pk-scan" placeholder="Scan barcode, or search name / code" autocomplete="off"></div>${camOk?`<button class="btn" id="pk-cam">${svg(I.box,16)} Camera</button>`:''}</div>
+    <div style="display:flex;gap:8px;margin-bottom:12px"><div class="search" style="flex:1;max-width:none">${svg(I.search,16)}<input id="pk-scan" placeholder="Scan barcode, or search name / code" autocomplete="off"></div>${camOk?`<button class="btn" id="pk-cam">${svg(I.box,16)} Camera</button>`:''}${canDispatchT(t)?`<button class="btn" id="pk-extra" title="Send an item that wasn’t requested">${svg(I.plus,16)} Add item</button>`:''}</div>
     <div class="pk-progress"><div class="pk-track"><span id="pk-bar"></span></div><span id="pk-prog"></span></div>`;
   const foot=`<button class="btn" data-close>Close</button><button class="btn" id="pk-save">Save</button>${canDispatchT(t)?`<button class="btn primary" id="pk-disp">${svg(I.check,16)} Complete picking</button>`:''}`;
   slideover('Pick '+t.code,loc(t.from_location).code+' → '+loc(t.to_location).code,`${head}<div id="pkList">${renderPkRows(t,'')}</div>`,foot,'wide form');
@@ -4267,6 +4272,7 @@ function openPicking(id){
   setTimeout(()=>scan.focus(),60);
   bindPkInputs(t);updatePkProg(t);
   const cam=document.getElementById('pk-cam');if(cam)cam.onclick=()=>openPkScanner(t);
+  {const ex=document.getElementById('pk-extra');if(ex)ex.onclick=()=>pkSubPick(t,null);}
   document.getElementById('pk-save').onclick=()=>savePicks(t,true);
   const d=document.getElementById('pk-disp');if(d){refreshDispBtn(t);d.onclick=async()=>{
     const all=(t.lines||[]);const un=all.filter(l=>!pkTouched.has(l.id));
@@ -4317,7 +4323,8 @@ function openPicking(id){
       printPickingSlip(t,String(boxesStr||'').trim());
     };
     // anything sent short (or not at all) → ask: back order the rest, or don't send it
-    const shortL=all.filter(l=>(pkTouched.has(l.id)?(+pkCounts[l.id]||0):0)<(+l.qty_requested||0));
+    const replaced=new Set(all.filter(l=>l.substitute_for).map(l=>l.substitute_for));
+    const shortL=all.filter(l=>!replaced.has(l.id)&&(pkTouched.has(l.id)?(+pkCounts[l.id]||0):0)<(+l.qty_requested||0));
     if(!shortL.length)return doPick(true);
     const B=(pk,it)=>ppc(it)?pk2boxWhole(pk,it)+' bx':pk+' pk';
     const undo=()=>{notPicked.forEach(k=>{pkTouched.delete(k);pkCounts[k]=0;});updatePkProg(t);renderPkList(t);};
@@ -4455,10 +4462,38 @@ function renderPkRows(t,filter){const q=(filter||'').toLowerCase();let lines=(t.
     const cur=(pkFrom[l.id]||'')+'||'+(pkAisle[l.id]||'');const sel=m.has(cur)?cur:[...m.keys()][0];
     if(sel!==cur){const o=m.get(sel);pkFrom[l.id]=o.area;pkAisle[l.id]=o.aisle;}
     return `<select data-pkloc="${l.id}" style="${inpStyle};color:var(--ink)">${[...m.entries()].map(([k,o])=>`<option value="${esc(k)}"${k===sel?' selected':''}>${esc(o.area||'—')}${o.aisle?' · aisle '+esc(o.aisle):''}${o.qty!=null?' — '+(ppc(it)?boxDec(o.qty,it)+' bx':o.qty+' pk'):''}</option>`).join('')}<option value="__other">Somewhere else…</option></select>`;};
-  return lines.map(l=>{const it=item(l.item_id);const c=pkCounts[l.id];const av=srcOH(t.from_location,l.item_id);const pc=ppc(it);return `<div class="recv-row${pkTouched.has(l.id)?' done':''}" data-pkrow="${l.id}" style="grid-template-columns:1fr 54px 92px"><div><div style="font-weight:600;font-size:13px"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div>${tlShortTag(l,t,it)}<div class="mono" style="font-size:11px;color:var(--faint)"><span style="color:${av>0?'var(--good)':'var(--crit)'};font-weight:700">avail ${pc?boxDec(av,it)+' bx':av}</span>${pc?` <span style="color:var(--faint)">(${av} pk)</span>`:''}</div></div><div><div class="cap">Req (bx)</div><div class="tnum" style="font-weight:600">${pc?pk2boxWhole(l.qty_requested,it):l.qty_requested}${pc?`<div style="font-size:9px;color:var(--faint);font-weight:400">${l.qty_requested} pk</div>`:''}</div></div><div><div class="cap">Pick (bx)</div><input type="number" min="0" step="1" inputmode="numeric" value="${pkTouched.has(l.id)?(c==null?'':pk2boxWhole(c,it)):''}" data-pk="${l.id}" style="width:100%;padding:7px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink);text-align:right"></div>${expirySeqHtml(t.from_location,l.item_id)?`<div style="grid-column:1 / -1;margin-top:3px;font-size:11px;line-height:1.7"><span class="cap" style="margin-right:4px">Use by (send earliest first)</span>${expirySeqHtml(t.from_location,l.item_id)}</div>`:''}${hubP&&binsFor(t.from_location,l.item_id).length?`<div style="grid-column:1 / -1;margin-top:3px;font-size:11px;line-height:1.7"><span class="cap" style="margin-right:4px">Aisle (oldest received)</span>${binSeqHtml(t.from_location,l.item_id)}</div>`:''}<div style="grid-column:1 / -1;display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap"><span class="cap" style="flex:none">Best before (sending)</span>${pkExpSelect(t,l)}</div><div style="grid-column:1 / -1;display:flex;align-items:center;gap:6px;margin-top:2px"><span class="cap" style="flex:none">Pick from</span>${pickFromCtl(l)}</div>${pkSplitHtml(t,l)}<div data-pkwarn="${l.id}" style="grid-column:1 / -1">${pkWarnInner(t,l)}</div></div>`;}).join('')+`<datalist id="pk-areas">${areaOpts.map(a=>`<option value="${esc(a)}"></option>`).join('')}</datalist><datalist id="pk-aisles">${aisleOpts.map(a=>`<option value="${esc(a)}"></option>`).join('')}</datalist>`;}
+  return lines.map(l=>{const it=item(l.item_id);const c=pkCounts[l.id];const av=srcOH(t.from_location,l.item_id);const pc=ppc(it);return `<div class="recv-row${pkTouched.has(l.id)?' done':''}" data-pkrow="${l.id}" style="grid-template-columns:1fr 54px 92px"><div><div style="font-weight:600;font-size:13px"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div>${tlShortTag(l,t,it)}${pkSubCtl(t,l)}<div class="mono" style="font-size:11px;color:var(--faint)"><span style="color:${av>0?'var(--good)':'var(--crit)'};font-weight:700">avail ${pc?boxDec(av,it)+' bx':av}</span>${pc?` <span style="color:var(--faint)">(${av} pk)</span>`:''}</div></div><div><div class="cap">Req (bx)</div><div class="tnum" style="font-weight:600">${pc?pk2boxWhole(l.qty_requested,it):l.qty_requested}${pc?`<div style="font-size:9px;color:var(--faint);font-weight:400">${l.qty_requested} pk</div>`:''}</div></div><div><div class="cap">Pick (bx)</div><input type="number" min="0" step="1" inputmode="numeric" value="${pkTouched.has(l.id)?(c==null?'':pk2boxWhole(c,it)):''}" data-pk="${l.id}" style="width:100%;padding:7px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink);text-align:right"></div>${expirySeqHtml(t.from_location,l.item_id)?`<div style="grid-column:1 / -1;margin-top:3px;font-size:11px;line-height:1.7"><span class="cap" style="margin-right:4px">Use by (send earliest first)</span>${expirySeqHtml(t.from_location,l.item_id)}</div>`:''}${hubP&&binsFor(t.from_location,l.item_id).length?`<div style="grid-column:1 / -1;margin-top:3px;font-size:11px;line-height:1.7"><span class="cap" style="margin-right:4px">Aisle (oldest received)</span>${binSeqHtml(t.from_location,l.item_id)}</div>`:''}<div style="grid-column:1 / -1;display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap"><span class="cap" style="flex:none">Best before (sending)</span>${pkExpSelect(t,l)}</div><div style="grid-column:1 / -1;display:flex;align-items:center;gap:6px;margin-top:2px"><span class="cap" style="flex:none">Pick from</span>${pickFromCtl(l)}</div>${pkSplitHtml(t,l)}<div data-pkwarn="${l.id}" style="grid-column:1 / -1">${pkWarnInner(t,l)}</div></div>`;}).join('')+`<datalist id="pk-areas">${areaOpts.map(a=>`<option value="${esc(a)}"></option>`).join('')}</datalist><datalist id="pk-aisles">${aisleOpts.map(a=>`<option value="${esc(a)}"></option>`).join('')}</datalist>`;}
+/* send a different item instead of a requested one, or an extra item (migration 116) */
+function pkSubCtl(t,l){if(t.status!=='approved'||!canDispatchT(t))return '';
+  if(l.added_by_sender)return `<button type="button" class="lnk" data-pksubx="${l.id}" style="font-size:11.5px;color:var(--crit)">Remove this item</button>`;
+  if((t.lines||[]).some(x=>x.substitute_for===l.id))return '';
+  return `<button type="button" class="lnk" data-pksub="${l.id}" style="font-size:11.5px">Send something else instead</button>`;}
+function pkSubPick(t,lineId){
+  const orig=lineId?(t.lines||[]).find(x=>x.id===lineId):null;const oit=orig?item(orig.item_id):null;
+  const pool=orderableItems().filter(i=>!tfCatExcl(i.category)&&(!oit||i.id!==oit.id));
+  const sameCat=oit?pool.filter(i=>i.category&&i.category===oit.category):[];
+  stackConfirm(orig?'Send something else instead':'Add an extra item',orig?('Instead of '+oit.name):t.code,`
+    ${orig?`<div class="banner info" style="margin-bottom:10px">${svg(I.info,16)}<div>The replacement goes on the transfer as its own line, marked “instead of ${esc(oit.name)}”. <b>${esc(oit.name)}</b> is set to 0 and won’t go on a back order.</div></div>`:''}
+    <div class="field"><label>Item to send</label><div class="search" style="max-width:none">${svg(I.search,16)}<input id="ps-q" placeholder="Scan or search name / code" autocomplete="off"></div>
+      <select id="ps-item" size="7" style="width:100%;margin-top:6px"></select></div>
+    <div class="field"><label>Boxes</label><input type="number" id="ps-bx" min="1" step="1" value="${orig?Math.max(1,pk2boxWhole(+orig.qty_requested||0,oit)):1}" style="max-width:120px"></div>`,
+    {okLabel:orig?'Send this instead':'Add item',cancelLabel:'Cancel',onOk:async()=>{
+      const id=(document.getElementById('ps-item')||{}).value,bx=Math.floor(+(document.getElementById('ps-bx')||{}).value||0);
+      if(!id)return toast('Choose the item to send',true);if(bx<1)return toast('Enter the number of boxes',true);
+      await flushPicks(t);
+      const{error}=await sb.rpc('add_transfer_line',{p_id:t.id,p_item:id,p_qty:box2pk(bx,item(id)),p_line:lineId||null});
+      if(error)return toast(/add_transfer_line|schema cache/i.test(error.message||'')?'Run 116_transfer_substitutes.sql in Supabase first':error.message,true);
+      toast(orig?item(id).name+' will be sent instead':item(id).name+' added');closeOverlay();await refreshOps([t.from_location,t.to_location]);openPicking(t.id);}});
+  const q=document.getElementById('ps-q'),sel=document.getElementById('ps-item');
+  const draw=()=>{const v=(q.value||'').trim().toLowerCase();const list=v?pool.filter(i=>i.name.toLowerCase().includes(v)||String(i.sku||'').toLowerCase().includes(v)||String(i.barcode||'').toLowerCase()===v).slice(0,60):(sameCat.length?sameCat:pool).slice(0,60);
+    sel.innerHTML=list.map((i,ix)=>`<option value="${i.id}"${ix===0?' selected':''}>${esc(i.sku||'')} — ${esc(i.name)} · ${ppc(i)?boxDec(srcOH(t.from_location,i.id),i)+' bx':srcOH(t.from_location,i.id)} here</option>`).join('');};
+  q.oninput=draw;q.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const b=document.getElementById('ps-bx');if(b){b.focus();b.select();}}};draw();setTimeout(()=>q.focus(),50);
+}
 function renderPkList(t){const el=document.getElementById('pkList');if(!el)return;const f=(document.getElementById('pk-scan')||{}).value||'';el.innerHTML=renderPkRows(t,f);bindPkInputs(t);updatePkProg(t);}
 function pkWarnRefresh(t,k){const l=(t.lines||[]).find(x=>x.id===k);const box=document.querySelector(`#pkList [data-pkwarn="${k}"]`);if(l&&box)box.innerHTML=pkWarnInner(t,l);}
-function bindPkInputs(t){document.querySelectorAll('#pkList [data-pk]').forEach(inp=>{inp.oninput=e=>{const k=e.target.dataset.pk;const l=(t.lines||[]).find(x=>x.id===k);const it=l?item(l.item_id):null;if(e.target.value===''){pkCounts[k]=0;pkTouched.delete(k);}else{pkCounts[k]=box2pk(Math.max(0,Math.floor(+e.target.value||0)),it);pkTouched.add(k);}pkDirty.add(k);{const row=e.target.closest('.recv-row');if(row)row.classList.toggle('done',pkTouched.has(k));}updatePkProg(t);pkWarnRefresh(t,k);};inp.onchange=()=>savePicks(t,false);});
+function bindPkInputs(t){document.querySelectorAll('#pkList [data-pksub]').forEach(b=>b.onclick=()=>pkSubPick(t,b.dataset.pksub));
+  document.querySelectorAll('#pkList [data-pksubx]').forEach(b=>b.onclick=async()=>{const l=(t.lines||[]).find(x=>x.id===b.dataset.pksubx);if(!l||!confirm('Take '+item(l.item_id).name+' off this transfer?'))return;await flushPicks(t);const{error}=await sb.rpc('remove_transfer_line',{p_line:l.id});if(error)return toast(error.message,true);toast('Removed');closeOverlay();await refreshOps([t.from_location,t.to_location]);openPicking(t.id);});
+  document.querySelectorAll('#pkList [data-pk]').forEach(inp=>{inp.oninput=e=>{const k=e.target.dataset.pk;const l=(t.lines||[]).find(x=>x.id===k);const it=l?item(l.item_id):null;if(e.target.value===''){pkCounts[k]=0;pkTouched.delete(k);}else{pkCounts[k]=box2pk(Math.max(0,Math.floor(+e.target.value||0)),it);pkTouched.add(k);}pkDirty.add(k);{const row=e.target.closest('.recv-row');if(row)row.classList.toggle('done',pkTouched.has(k));}updatePkProg(t);pkWarnRefresh(t,k);};inp.onchange=()=>savePicks(t,false);});
   document.querySelectorAll('#pkList [data-pkexp]').forEach(sel=>{sel.onchange=e=>{const k=e.target.dataset.pkexp;const mi=document.querySelector(`#pkList [data-pkexpm="${k}"]`);if(e.target.value==='__manual'){if(mi)mi.style.display='';pkExp[k]=(mi&&mi.value)||'';}else{if(mi)mi.style.display='none';pkExp[k]=e.target.value;}pkDirty.add(k);pkWarnRefresh(t,k);savePicks(t,false);};});
   document.querySelectorAll('#pkList [data-pkexpm]').forEach(inp=>{inp.onchange=e=>{const k=e.target.dataset.pkexpm;pkExp[k]=e.target.value;pkDirty.add(k);pkWarnRefresh(t,k);savePicks(t,false);};});
   const persistFrom=lid=>{const l=(t.lines||[]).find(x=>x.id===lid);if(!l)return;const a=pkFrom[lid]||'',ai=pkAisle[lid]||'';if((a&&a!==areaOf(t.from_location,l.item_id))||(ai&&ai!==aisleOf(t.from_location,l.item_id))){setItemLocations(t.from_location,[{item:l.item_id,area:a,aisle:ai}],true);toast('Pick-from location updated');}};
@@ -4778,9 +4813,9 @@ function openOrder(id){
   let act='';
   if(o.status==='cancelled'&&hasX('reverse'))act=`<button class="btn" style="color:var(--crit);border-color:var(--crit)" data-opurge="${o.id}">${svg(I.x,15)} Delete permanently</button>`;
   if(o.status==='placed'&&canRecvOrder(o))act=`<button class="btn" data-oship="${o.id}">Mark shipped</button><button class="btn primary" data-orecv="${o.id}">${svg(I.box,16)} Receive</button>`;
-  if((o.status==='placed'||o.status==='shipped')&&(!scoped()||mine(o.location_id))&&!HELPER){const nd=(o.lines||[]).filter(l=>(l.supplier_use_by||[]).length).length;act=`<button class="btn" data-ouseby="${o.id}" title="Use-by / best-before dates the supplier gave for this delivery">${svg(I.hourglass||I.calendar,15)} Supplier use-by${nd?` (${nd}/${(o.lines||[]).length})`:''}</button>`+act;}
   else if(o.status==='shipped'&&canRecvOrder(o))act=`<button class="btn primary" data-orecv="${o.id}">${svg(I.box,16)} Receive into ${loc(o.location_id).code}</button>`;
   else if((o.status==='placed'||o.status==='shipped')&&scoped()&&!mine(o.location_id))act=`<span class="lock">${svg(I.lock,14)} ${loc(o.location_id).code} receives</span>`;
+  if((o.status==='placed'||o.status==='shipped')&&(!scoped()||mine(o.location_id))&&!HELPER){const nd=(o.lines||[]).filter(l=>(l.supplier_use_by||[]).length).length;act=`<button class="btn" data-ouseby="${o.id}" title="Use-by / best-before dates the supplier gave for this delivery">${svg(I.hourglass||I.calendar,15)} Supplier use-by${nd?` (${nd}/${(o.lines||[]).length})`:''}</button>`+act;}
   if(o.status==='placed'&&can('order.create')&&(!scoped()||mine(o.location_id)))act+=`<button class="btn" data-oedit="${o.id}">${svg(I.edit||I.settings,15)} Edit</button><button class="btn" style="color:var(--crit);border-color:var(--crit)" data-odel="${o.id}">${svg(I.x,15)} Delete</button>`;
   else if((o.status==='shipped'||o.status==='received')&&(!scoped()||mine(o.location_id))&&!o.reversed_at)act+=`<span class="lock" style="font-size:11.5px">${svg(I.lock,13)} Locked — ${o.status}</span>`;
   if(hasX('reverse')&&o.status==='received'&&!o.reversed_at)act+=`<button class="btn" style="color:var(--crit);border-color:var(--crit)" data-oreverse="${o.id}">${svg(I.alert,15)} Reverse</button>`;
