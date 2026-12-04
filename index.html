@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.04-1';
+const APP_VERSION='2026.12.04-2';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -4483,10 +4483,10 @@ function pkSubPick(t,lineId){
       await flushPicks(t);
       const{error}=await sb.rpc('add_transfer_line',{p_id:t.id,p_item:id,p_qty:box2pk(bx,item(id)),p_line:lineId||null});
       if(error)return toast(/add_transfer_line|schema cache/i.test(error.message||'')?'Run 116_transfer_substitutes.sql in Supabase first':error.message,true);
-      toast(orig?item(id).name+' will be sent instead':item(id).name+' added');closeOverlay();await refreshOps([t.from_location,t.to_location]);openPicking(t.id);}});
+      toast((orig?item(id).name+' will be sent instead':item(id).name+' added')+(newAt(item(id),t.to_location)?' · added to '+loc(t.to_location).name+'’s range (switched on in Square within a few minutes)':''));closeOverlay();await refreshOps([t.from_location,t.to_location]);openPicking(t.id);}});
   const q=document.getElementById('ps-q'),sel=document.getElementById('ps-item');
   const draw=()=>{const v=(q.value||'').trim().toLowerCase();const list=v?pool.filter(i=>i.name.toLowerCase().includes(v)||String(i.sku||'').toLowerCase().includes(v)||String(i.barcode||'').toLowerCase()===v).slice(0,60):(sameCat.length?sameCat:pool).slice(0,60);
-    sel.innerHTML=list.map((i,ix)=>`<option value="${i.id}"${ix===0?' selected':''}>${esc(i.sku||'')} — ${esc(i.name)} · ${ppc(i)?boxDec(srcOH(t.from_location,i.id),i)+' bx':srcOH(t.from_location,i.id)} here</option>`).join('');};
+    sel.innerHTML=list.map((i,ix)=>`<option value="${i.id}"${ix===0?' selected':''}>${esc(i.sku||'')} — ${esc(i.name)} · ${ppc(i)?boxDec(srcOH(t.from_location,i.id),i)+' bx':srcOH(t.from_location,i.id)} here${newAt(i,t.to_location)?' · NEW for '+esc(loc(t.to_location).name)+' — will be added there':''}</option>`).join('');};
   q.oninput=draw;q.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const b=document.getElementById('ps-bx');if(b){b.focus();b.select();}}};draw();setTimeout(()=>q.focus(),50);
 }
 function renderPkList(t){const el=document.getElementById('pkList');if(!el)return;const f=(document.getElementById('pk-scan')||{}).value||'';el.innerHTML=renderPkRows(t,f);bindPkInputs(t);updatePkProg(t);}
