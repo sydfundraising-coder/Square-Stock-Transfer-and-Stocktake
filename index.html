@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.04-2';
+const APP_VERSION='2026.12.04-3';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -10113,7 +10113,10 @@ let porLast={code:'',t:0};
 function porJump(o,code){
   code=String(code||'').trim();if(!code)return false;const cl=code.toLowerCase();
   const line=(o.lines||[]).find(l=>{const it=item(l.item_id);return String(it.barcode||'').toLowerCase()===cl||String(it.sku||'').toLowerCase()===cl;});
-  if(!line){toast('Not on '+o.code+': '+code,true);if(navigator.vibrate)navigator.vibrate([40,60,40]);return false;}
+  if(!line){if(navigator.vibrate)navigator.vibrate([40,60,40]);
+    const cat=(S.allItems||S.items).find(i=>String(i.barcode||'').toLowerCase()===cl||String(i.sku||'').toLowerCase()===cl);
+    if(cat&&document.getElementById('por-add')){stackConfirm('Not on this order',cat.name,`<div><b>${esc(cat.name)}</b> (${esc(cat.sku||code)}) isn’t on ${esc(o.code)}. Add it to the order and receive it?</div>`,{okLabel:'Add it',cancelLabel:'No',onOk:()=>setTimeout(()=>porAddItem(o,cat.id),0)});return false;}
+    toast('Not on '+o.code+': '+code+(cat?'':' — and not in the catalogue (sync Square first if it’s a new code)'),true);return false;}
   const inp=document.getElementById('por-scan');if(inp){inp.value='';porFilter('');}
   const card=document.querySelector('.por-card[data-pitem="'+line.item_id+'"]');
   if(card&&card.style.display==='none')rcvClear();
@@ -10206,6 +10209,35 @@ function rcvWire(keys,locId,itemsByKey){RCV={keys:keys.slice(),loc:locId,items:i
   const bar=document.getElementById('rcf-count');const host=bar&&bar.closest('.panel-body')||document.querySelector('.panel-body');
   if(host&&!host.dataset.rcvw){host.dataset.rcvw='1';const on=e=>{const x=e.target;if(x&&x.closest&&x.closest('.por-card')&&(x.matches('[data-plq],[data-plx],[data-plsel],[data-rcost]')))rcvSoon();};host.addEventListener('change',on);host.addEventListener('focusout',on);}
   rcvApply();}
+/* add an item that isn't on the PO, while receiving it (migration 118) */
+function porAddItem(o,presetId){
+  const onPo=new Set((o.lines||[]).map(l=>l.item_id));
+  const pool=(S.allItems||S.items).filter(i=>!i.hidden&&i.active!==false&&!onPo.has(i.id));
+  const pre=presetId?item(presetId):null;
+  stackConfirm('Add item not on the order',o.code+' · '+supplier(o.supplier_id).name,`
+    <div class="field"><label>Item</label><div class="search" style="max-width:none">${svg(I.search,16)}<input id="pa-q" placeholder="Scan or search name / code" autocomplete="off" value="${pre?esc(pre.sku||pre.name):''}"></div>
+      <select id="pa-item" size="7" style="width:100%;margin-top:6px"></select>
+      <div class="hint">Not in the list? It isn’t in the catalogue yet — add it in Square and press <b>Sync now</b> first.</div></div>
+    <div class="grid2"><div class="field"><label>Boxes received</label><input type="number" id="pa-bx" min="1" step="1" value="1"></div>
+      <div class="field"><label>Cost / packet ($, ex GST)</label><input type="number" id="pa-cost" min="0" step="0.01" placeholder="from the supplier invoice"></div></div>
+    <div id="pa-info" style="font-size:12.5px;color:var(--muted)"></div>`,
+    {okLabel:'Add to order',cancelLabel:'Cancel',onOk:async()=>{
+      const id=(document.getElementById('pa-item')||{}).value,bx=Math.floor(+(document.getElementById('pa-bx')||{}).value||0),cs=(document.getElementById('pa-cost')||{}).value;
+      if(!id)return toast('Choose the item',true);if(bx<1)return toast('Enter the boxes received',true);
+      const it=item(id);if(!ppc(it))return toast(it.name+' has no packets per box — set it in the Catalogue first',true);
+      try{if(RAS&&!RAS.done){clearTimeout(RAS.t);await rasFlush(RAS);}}catch(e){}
+      const{error}=await sb.rpc('add_po_line',{p_id:o.id,p_item:id,p_qty:box2pk(bx,it),p_cost:cs===''?null:Math.max(0,+cs)});
+      if(error)return toast(/add_po_line|schema cache/i.test(error.message||'')?'Run 118_po_add_line_on_receipt.sql in Supabase first':error.message,true);
+      toast(it.name+' added to '+o.code+(newAt(it,o.location_id)?' · new for '+loc(o.location_id).name+' — switched on in Square when received':''));
+      closeOverlay();await refreshOps([o.location_id]);doReceiveOrder(o.id);}});
+  const q=document.getElementById('pa-q'),sel=document.getElementById('pa-item'),info=document.getElementById('pa-info'),cost=document.getElementById('pa-cost');
+  const showInfo=()=>{const it=item(sel.value);if(!it||!it.id){info.innerHTML='';return;}if(cost&&cost.value==='')cost.placeholder=(+it.unit_cost||0).toFixed(2)+' (catalogue)';
+    info.innerHTML=`${ppc(it)?ppc(it)+' packets per box':'<b style="color:var(--crit)">No packets per box set</b>'}${newAt(it,o.location_id)?` · <b>new for ${esc(loc(o.location_id).name)}</b>`:''}`;};
+  const draw=()=>{const v=(q.value||'').trim().toLowerCase();const list=v?pool.filter(i=>i.name.toLowerCase().includes(v)||String(i.sku||'').toLowerCase().includes(v)||String(i.barcode||'').toLowerCase()===v).slice(0,60):pool.slice(0,60);
+    sel.innerHTML=list.map((i,ix)=>`<option value="${i.id}"${(pre&&i.id===pre.id)||(!pre&&ix===0)?' selected':''}>${esc(i.sku||'')} — ${esc(i.name)}</option>`).join('');showInfo();};
+  q.oninput=draw;sel.onchange=showInfo;q.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const b=document.getElementById('pa-bx');if(b){b.focus();b.select();}}};
+  draw();setTimeout(()=>(pre?document.getElementById('pa-bx'):q).focus(),50);
+}
 function porWireFind(o){
   const inp=document.getElementById('por-scan');if(!inp)return;
   inp.oninput=()=>porFilter(inp.value);
@@ -10347,10 +10379,10 @@ function doReceiveOrder(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
   PL={};PLMAX={};PLSUG={};(o.lines||[]).forEach(l=>{const it=item(l.item_id);plInit(l.item_id,pk2boxWhole(+l.qty||0,it),areaOf(o.location_id,l.item_id),aisleOf(o.location_id,l.item_id));
     const ds=(l.supplier_use_by||[]).filter(Boolean).map(d=>String(d).slice(0,10));if(ds.length){PLSUG[l.item_id]=ds.map(d=>({d,src:'supplier'}));if(ds.length===1&&PL[l.item_id]&&PL[l.item_id][0])PL[l.item_id][0].exp=ds[0];}});
   const draft=rasRestore('order',id,plApplyDraft('order',id));
-  const lineRows=(o.lines||[]).map(l=>{const it=item(l.item_id);const oBox=pk2boxWhole(+l.qty||0,it);return `<div class="card por-card" data-poritem="${l.item_id}" data-pitem="${l.item_id}" data-porq="${esc((it.name+' '+(it.sku||'')+' '+(it.barcode||'')).toLowerCase())}" style="padding:10px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><div style="font-weight:600;font-size:13px"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div></div><div style="display:flex;gap:12px;align-items:flex-start"><div style="text-align:right"><div class="cap">Cost / packet ($)</div><input type="number" min="0" step="0.01" inputmode="decimal" data-rcost="${l.item_id}" value="${(+l.unit_cost||0).toFixed(2)}" title="Actual cost per packet on the supplier invoice" style="width:92px;padding:6px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink);text-align:right;font-weight:600"></div><div style="text-align:right"><div class="cap">Ordered</div><div class="tnum" style="font-weight:600">${oBox} bx</div><div style="font-size:9px;color:var(--faint)">${+l.qty||0} pk</div></div></div></div><div id="pl-${l.item_id}" style="margin-top:6px"></div></div>`;}).join('');
+  const lineRows=(o.lines||[]).map(l=>{const it=item(l.item_id);const oBox=pk2boxWhole(+l.qty||0,it);return `<div class="card por-card" data-poritem="${l.item_id}" data-pitem="${l.item_id}" data-porq="${esc((it.name+' '+(it.sku||'')+' '+(it.barcode||'')).toLowerCase())}" style="padding:10px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><div style="font-weight:600;font-size:13px"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div>${l.added_on_receipt?`<div style="font-size:11.5px;color:var(--accent-ink,#0b6b63);font-weight:600">${svg(I.plus,12)} Added while receiving — not on the original order <button type="button" class="lnk" data-poradx="${l.id}" style="font-size:11.5px;color:var(--crit);margin-left:6px">Remove</button></div>`:''}</div><div style="display:flex;gap:12px;align-items:flex-start"><div style="text-align:right"><div class="cap">Cost / packet ($)</div><input type="number" min="0" step="0.01" inputmode="decimal" data-rcost="${l.item_id}" value="${(+l.unit_cost||0).toFixed(2)}" title="Actual cost per packet on the supplier invoice" style="width:92px;padding:6px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink);text-align:right;font-weight:600"></div><div style="text-align:right"><div class="cap">Ordered</div><div class="tnum" style="font-weight:600">${oBox} bx</div><div style="font-size:9px;color:var(--faint)">${+l.qty||0} pk</div></div></div></div><div id="pl-${l.item_id}" style="margin-top:6px"></div></div>`;}).join('');
   modal('Receive '+o.code,'Into '+loc(o.location_id).name,`${rasDraftBanner(draft)}<div class="banner info">${svg(I.box,17)}<div>Enter what arrived <b>in boxes</b> for each item, with its <b>best-before</b> date (the supplier’s dates are in the drop-down when entered on the PO)${hub?', <b>store area</b> and <b>aisle #</b> (all required)':' (required) and, if you like, the <b>store area</b> and <b>aisle #</b> (optional)'}, and the <b>cost per packet</b> from the supplier invoice. Split a line across several areas or dates with <b>+ Add location / best-before</b>.</div></div>${plBulkDateHtml()}
     <div class="por-find"><div class="search" style="flex:1;max-width:none">${svg(I.search,16)}<input id="por-scan" placeholder="Scan a barcode, or search name / code" autocomplete="off"></div>${('BarcodeDetector' in window)?`<button type="button" class="btn" id="por-cam">${svg(I.box,16)} Camera</button>`:''}</div>${rcvFilterHtml()}
-    <div class="por-tools"><span>Receiving a big order?</span><button type="button" class="btn sm" id="por-dl">${svg(I.receipt,14)} Download template</button><button type="button" class="btn sm" id="por-up">${svg(I.box,14)} Upload filled</button><input type="file" id="por-file" accept=".csv,text/csv,.xlsx,.xls" hidden></div>${lineRows}<div class="field" style="margin-top:12px"><label>Comment (optional — saved to the audit trail)</label><textarea id="po-rnote" rows="2" placeholder="e.g. all cartons received in good condition; 1 pack expired, set aside">${draft&&draft.note?esc(draft.note):''}</textarea></div>`,`<button class="btn" data-close>Cancel</button><button class="btn" id="go-draft">${svg(I.receipt,15)} Save &amp; finish later</button><button class="btn primary" id="go">${svg(I.check,16)} Confirm receipt</button>`,'full form');
+    <div class="por-tools"><button type="button" class="btn sm" id="por-add" title="The delivery has an item that isn’t on this order">${svg(I.plus,14)} Add item not on the order</button><span>Receiving a big order?</span><button type="button" class="btn sm" id="por-dl">${svg(I.receipt,14)} Download template</button><button type="button" class="btn sm" id="por-up">${svg(I.box,14)} Upload filled</button><input type="file" id="por-file" accept=".csv,text/csv,.xlsx,.xls" hidden></div>${lineRows}<div class="field" style="margin-top:12px"><label>Comment (optional — saved to the audit trail)</label><textarea id="po-rnote" rows="2" placeholder="e.g. all cartons received in good condition; 1 pack expired, set aside">${draft&&draft.note?esc(draft.note):''}</textarea></div>`,`<button class="btn" data-close>Cancel</button><button class="btn" id="go-draft">${svg(I.receipt,15)} Save &amp; finish later</button><button class="btn primary" id="go">${svg(I.check,16)} Confirm receipt</button>`,'full form');
   (o.lines||[]).forEach(l=>plRender(l.item_id,o.location_id,hub));
   rasCostsApply(draft);
   rasStart('order',id,o.location_id,(o.lines||[]).map(l=>l.item_id),'po-rnote',()=>doReceiveOrder(id));
@@ -10359,6 +10391,10 @@ function doReceiveOrder(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
   porWireFind(o);
   rcvWire((o.lines||[]).map(l=>l.item_id),o.location_id,Object.fromEntries((o.lines||[]).map(l=>[l.item_id,l.item_id])));
   document.getElementById('por-dl').onclick=()=>poReceiveTemplate(o);
+  document.getElementById('por-add').onclick=()=>porAddItem(o,null);
+  document.querySelectorAll('[data-poradx]').forEach(b=>b.onclick=async()=>{const l=(o.lines||[]).find(x=>x.id===b.dataset.poradx);if(!l||!confirm('Take '+item(l.item_id).name+' off '+o.code+'?'))return;
+    try{if(RAS&&!RAS.done){clearTimeout(RAS.t);await rasFlush(RAS);}}catch(e){}
+    const{error}=await sb.rpc('remove_po_line',{p_line:l.id});if(error)return toast(error.message,true);toast('Removed');closeOverlay();await refreshOps([o.location_id]);doReceiveOrder(o.id);});
   document.getElementById('por-up').onclick=()=>document.getElementById('por-file').click();
   document.getElementById('por-file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)poReceiveUpload(o,f,hub);};
   document.getElementById('go').onclick=async()=>{const note=(document.getElementById('po-rnote')||{}).value||'';
