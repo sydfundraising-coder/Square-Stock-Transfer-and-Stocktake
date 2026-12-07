@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.07-1';
+const APP_VERSION='2026.12.07-2';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -2527,17 +2527,24 @@ function code128Svg(text){if(!text)return '';const vals=code128Values(text);let 
   while(i<bits.length){if(bits[i]==='1'){let j=i;while(j<bits.length&&bits[j]==='1')j++;rects+=`<rect x="${i+q}" y="0" width="${j-i}" height="1"/>`;i=j;}else i++;}
   return `<svg class="lb-svg" viewBox="0 0 ${W} 1" preserveAspectRatio="none" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg"><rect width="${W}" height="1" fill="#fff"/><g fill="#000">${rects}</g></svg>`;}
 const LBL_CSS=`.lblsheet{width:210mm;height:297mm;display:grid;grid-template-columns:repeat(3,70mm);grid-template-rows:repeat(11,27mm);align-content:start;background:#fff;overflow:hidden;box-sizing:border-box}
-.lblsheet .lb{box-sizing:border-box;width:70mm;height:27mm;padding:2mm 3.2mm 1.6mm;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;font-family:Inter,Arial,Helvetica,sans-serif;color:#000;background:#fff}
+.lblsheet .lb{box-sizing:border-box;width:70mm;height:27mm;padding:2.6mm 5mm 2.2mm;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;font-family:Inter,Arial,Helvetica,sans-serif;color:#000;background:#fff}
 .lblsheet .lb-name{font-weight:700;font-size:9.4pt;line-height:1.13;max-height:2.26em;overflow:hidden;word-break:break-word}
 .lblsheet .lb-row{display:flex;align-items:flex-end;gap:2.5mm;min-height:0}
 .lblsheet .lb-bc{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch}
 .lblsheet .lb-svg{display:block;width:100%;height:8.4mm}
 .lblsheet .lb-code{font-size:6.6pt;letter-spacing:.35px;text-align:center;margin-top:.5mm;font-family:Arial,Helvetica,sans-serif;white-space:nowrap;overflow:hidden}
-.lblsheet .lb-pr{text-align:right;flex:0 0 auto;max-width:30mm}
-.lblsheet .lb-price{font-weight:800;font-size:16pt;line-height:1;letter-spacing:-.3px;white-space:nowrap}
+.lblsheet .lb-pr{text-align:right;flex:0 0 auto;max-width:27mm}
+.lblsheet .lb-price{font-weight:800;font-size:15pt;line-height:1;letter-spacing:-.3px;white-space:nowrap}
 .lblsheet .lb-price sup{font-size:.55em;vertical-align:.75em;margin-right:.2mm}
 .lblsheet .lb-wt{font-size:8.4pt;font-weight:600;margin-top:.8mm;white-space:nowrap}
-.lblsheet .lb.nobc .lb-row{justify-content:space-between}`;
+.lblsheet .lb.nobc .lb-row{justify-content:space-between}
+/* safe zone: printers can't print the outer ~4-5 mm of the paper, and the die-cut edge of each label eats ~1 mm —
+   keep text well inside: 5 mm in from each label side, and extra room on the top and bottom rows of the sheet */
+.lblsheet .lb:nth-child(-n+3){padding-top:5mm}
+.lblsheet .lb:nth-child(n+31){padding-bottom:4.8mm}
+.lblsheet .lb:nth-child(-n+3) .lb-svg,.lblsheet .lb:nth-child(n+31) .lb-svg{height:7mm}
+.lblsheet .lb:nth-child(3n+1){padding-left:5.5mm}
+.lblsheet .lb:nth-child(3n){padding-right:5.5mm}`;
 function lblPriceHtml(p){const n=Number(p);if(!(n>0))return '';const s=n.toFixed(2);return `<sup>$</sup>${s}`;}
 function lblLabelHtml(ln){const it=item(ln.id);if(!it||!it.id)return '<div class="lb"></div>';const sh=LBL.show;const code=lblCode(it);
   const bc=sh.barcode&&code?`<div class="lb-bc">${code128Svg(code)}<div class="lb-code">${esc(code)}</div></div>`:'<div class="lb-bc"></div>';
