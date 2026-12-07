@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.08-5';
+const APP_VERSION='2026.12.08-6';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -3362,12 +3362,27 @@ function openStockAdj(kind,pre){
   let drawing=false;
   const draw=()=>{drawing=true;try{drawIn();}finally{drawing=false;}};
   // second line under each item: where the stock is put (and, for a move, a new best-before for the new code)
+  // where the stock is now: storage location(s) and best-before dates
+  const saNow=(L,id)=>{if(!id)return '';const it=item(id);const sv=binOf(L,id);
+    const bins=binsFor(L,id).filter(b=>(+b.qty||0)>0&&((b.area||'').trim()||(b.aisle||'').trim()));
+    const locs=bins.length?bins.map(b=>`${esc(b.area||'—')}${b.aisle?' · '+esc(b.aisle):''} <span style="color:var(--faint)">(${ppc(it)?boxDec(+b.qty,it)+' bx':b.qty})</span>`).join(', '):(sv.area||sv.aisle?esc((sv.area||'—')+(sv.aisle?' · '+sv.aisle:'')):'<span style="color:var(--warn)">no location recorded</span>');
+    const bc=batchComp(L,id);const bbs=bc.batches.length?bc.batches.map(b=>`${fmtDate(b.expiry)} <span style="color:var(--faint)">(${ppc(it)?boxDec(b.qty,it)+' bx':Math.round(b.qty)})</span>`).join(', '):'<span style="color:var(--faint)">no best-before recorded</span>';
+    return `${svg(I.location,11)} ${locs} &nbsp;·&nbsp; BB ${bbs}`;};
+  const saLocOf=(L,id)=>{if(!id)return null;const bins=binsFor(L,id).filter(b=>(+b.qty||0)>0&&((b.area||'').trim()||(b.aisle||'').trim()));if(bins.length)return {area:bins[0].area||'',aisle:bins[0].aisle||''};const sv=binOf(L,id);return (sv.area||sv.aisle)?{area:sv.area||'',aisle:sv.aisle||''}:null;};
+  const saBbOf=(L,id)=>{if(!id)return '';const bc=batchComp(L,id);return bc.batches.length?String(bc.batches[0].expiry||'').slice(0,10):'';};
+  // second line under each item: where the stock is now, where it's put (and, for a move, a new best-before for the new code)
   const saSub=(r,i,itemId,isMove)=>{const L=lc();const sv=itemId?binLabel(L,itemId):'';const cols=K==='move'?5:4;
-    return `<tr data-sar="${i}" class="sa-sub"><td colspan="${cols}" style="border-top:0;padding-top:0"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted)">
+    const srcId=isMove?r.from:r.item;const same=saLocOf(L,srcId)||(isMove?saLocOf(L,r.to):null);const sbb=isMove?saBbOf(L,r.from):'';
+    const nowHtml=isMove?`${r.from?`<div><b>${esc(item(r.from).name)}</b> now: ${saNow(L,r.from)}</div>`:''}${r.to?`<div><b>${esc(item(r.to).name)}</b> now: ${saNow(L,r.to)}</div>`:''}`
+      :(r.item?`<div>Now: ${saNow(L,r.item)}</div>`:'');
+    return `<tr data-sar="${i}" class="sa-sub"><td colspan="${cols}" style="border-top:0;padding-top:0">
+      ${nowHtml?`<div style="font-size:11.5px;color:var(--muted);line-height:1.6;margin-bottom:4px">${nowHtml}</div>`:''}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted)">
       <span>Put away at</span><input list="sa-areas" data-saf="area" value="${esc(r.area||'')}" placeholder="${sv?esc(sv.split(' · ')[0]):'store area'}" style="${st};width:150px;padding:5px 7px">
       <input list="sa-aisles" data-saf="aisle" value="${esc(r.aisle||'')}" placeholder="aisle" style="${st};width:100px;padding:5px 7px">
-      ${isMove?`<span style="margin-left:6px">New best-before for the new code</span><input type="date" data-saf="tbb" value="${esc(r.tbb||'')}" min="${today()}" style="${st};width:150px;padding:5px 7px" title="Leave blank to carry the old code’s dates over">`:''}
-      <span style="color:var(--faint)">${sv?'now: '+esc(sv)+' · ':''}optional${isMove?' — blank keeps the old dates / location':''}</span></div></td></tr>`;};
+      ${same&&!(r.area||r.aisle)?`<button type="button" class="btn sm" data-sasame="${i}" data-a="${esc(same.area)}" data-i="${esc(same.aisle)}" style="padding:2px 8px">Same place: ${esc((same.area||'—')+(same.aisle?' · '+same.aisle:''))}</button>`:''}
+      ${isMove?`<span style="margin-left:6px">New best-before for the new code</span><input type="date" data-saf="tbb" value="${esc(r.tbb||'')}" min="${today()}" style="${st};width:150px;padding:5px 7px" title="Leave blank to carry the old code’s dates over">${sbb&&!r.tbb?`<span style="color:var(--faint)">blank = keeps ${esc(fmtDate(sbb))}${batchComp(L,r.from).batches.length>1?' etc.':''}</span>`:''}`:''}
+      </div></td></tr>`;};
   const dl=()=>{const L=lc();let h=document.getElementById('sa-dls');if(!h){h=document.createElement('div');h.id='sa-dls';$('sa-lines').parentNode.appendChild(h);}
     h.innerHTML=`<datalist id="sa-areas">${savedAreas(L).map(a=>`<option value="${esc(a)}">`).join('')}</datalist><datalist id="sa-aisles">${savedAisles(L).map(a=>`<option value="${esc(a)}">`).join('')}</datalist>`;};
   const drawIn=()=>{dl();
@@ -3379,12 +3394,13 @@ function openStockAdj(kind,pre){
       if(K==='move'){const f=item(r.from),t=item(r.to),qt=Math.round((+r.qf||0)*(+r.ratio||0));const over=r.from&&+r.qf>oh(r.from);
         return `<tr data-sar="${i}"><td><select data-adji="from" data-saf="from" style="${st}"><option value="">Select item…</option>${io}</select><div class="hint" style="margin:2px 0 0;${over?'color:var(--crit);font-weight:600':''}">${r.from?'On hand '+oh(r.from)+(ppc(f)?' ('+boxDec(oh(r.from),f)+' bx)':''):''}</div></td><td><input type="number" min="1" step="1" data-saf="qf" value="${esc(r.qf)}" style="${st}"></td><td><input type="number" min="0.0001" step="any" data-saf="ratio" value="${esc(r.ratio)}" style="${st}"></td><td><select data-adji="to" data-saf="to" style="${st}"><option value="">Select item…</option>${io}</select><div class="hint" style="margin:2px 0 0">${r.to&&qt?'+'+qt+' pk'+(ppc(t)?' ('+boxDec(qt,t)+' bx)':''):''}</div></td><td>${rows.length>1?`<button type="button" class="rm" data-sax="${i}">${svg(I.x,15)}</button>`:''}</td></tr>${saSub(r,i,r.to,true)}`;}
       const it=item(r.item),d=(+r.d||0)*(+r.sign||1);const showBB=K==='found'||(K==='correction'&&r.sign==='1');
-      return `<tr data-sar="${i}"><td><select data-adji="item" data-saf="item" style="${st}"><option value="">Select item…</option>${io}</select><div class="hint" style="margin:2px 0 0">${r.item?'On hand '+oh(r.item)+(d?' → <b>'+(oh(r.item)+d)+'</b>':''):''}</div></td><td><div style="display:flex;gap:4px">${K==='correction'?`<select data-saf="sign" style="${st};width:auto"><option value="1"${r.sign==='1'?' selected':''}>+</option><option value="-1"${r.sign==='-1'?' selected':''}>−</option></select>`:''}<input type="number" min="1" step="1" data-saf="d" value="${esc(r.d)}" style="${st}"></div>${d&&ppc(it)?`<div class="hint" style="margin:2px 0 0">${boxDec(Math.abs(d),it)} bx</div>`:''}</td><td>${showBB?`<input type="date" data-saf="bb" value="${esc(r.bb)}" min="${today()}" style="${st}">`:'<span style="color:var(--faint);font-size:12px">—</span>'}</td><td>${rows.length>1?`<button type="button" class="rm" data-sax="${i}">${svg(I.x,15)}</button>`:''}</td></tr>${showBB?saSub(r,i,r.item,false):''}`;}).join('')}</tbody></table></div>`;
+      return `<tr data-sar="${i}"><td><select data-adji="item" data-saf="item" style="${st}"><option value="">Select item…</option>${io}</select><div class="hint" style="margin:2px 0 0">${r.item?'On hand '+oh(r.item)+(d?' → <b>'+(oh(r.item)+d)+'</b>':''):''}</div></td><td><div style="display:flex;gap:4px">${K==='correction'?`<select data-saf="sign" style="${st};width:auto"><option value="1"${r.sign==='1'?' selected':''}>+</option><option value="-1"${r.sign==='-1'?' selected':''}>−</option></select>`:''}<input type="number" min="1" step="1" data-saf="d" value="${esc(r.d)}" style="${st}"></div>${d&&ppc(it)?`<div class="hint" style="margin:2px 0 0">${boxDec(Math.abs(d),it)} bx</div>`:''}</td><td>${showBB?`<input type="date" data-saf="bb" value="${esc(r.bb)}" min="${today()}" style="${st}">`:'<span style="color:var(--faint);font-size:12px">—</span>'}</td><td>${rows.length>1?`<button type="button" class="rm" data-sax="${i}">${svg(I.x,15)}</button>`:''}</td></tr>${showBB?saSub(r,i,r.item,false):(r.item?`<tr data-sar="${i}" class="sa-sub"><td colspan="4" style="border-top:0;padding-top:0;font-size:11.5px;color:var(--muted)">Now: ${saNow(lc(),r.item)}${r.sign==='-1'?' — the earliest best-before comes off first':''}</td></tr>`:'')}`;}).join('')}</tbody></table></div>`;
     rows.forEach((r,i)=>{const tr=document.querySelector(`[data-sar="${i}"]`);if(!tr)return;['from','to','item'].forEach(f=>{const s=tr.querySelector(`select[data-saf="${f}"]`);if(s)s.value=r[f]||'';});});
     document.querySelectorAll('[data-saf]').forEach(el=>{const ev=el.tagName==='SELECT'||el.type==='date'?'change':'input';el.addEventListener(ev,()=>{const i=+el.closest('[data-sar]').dataset.sar,f=el.dataset.saf;rows[i][f]=el.value;
       if(f==='to'){const fr=item(rows[i].from),t=item(el.value);if(fr.id&&t.id&&rows[i].ratio==='1'&&ppc(fr)&&!ppc(t)&&/carton|box|ctn/i.test(fr.name))rows[i].ratio=String(ppc(fr));}
       if(el.tagName==='SELECT'||el.type==='date'||f==='sign')draw();else sum();});el.addEventListener('blur',()=>{if(el.tagName==='INPUT'&&!drawing)setTimeout(()=>{if(!drawing)draw();},0);});});
     document.querySelectorAll('[data-sax]').forEach(b=>b.onclick=()=>{rows.splice(+b.dataset.sax,1);if(!rows.length)rows=[blank()];draw();});
+    document.querySelectorAll('[data-sasame]').forEach(b=>b.onclick=()=>{const r=rows[+b.dataset.sasame];if(!r)return;r.area=b.dataset.a||'';r.aisle=b.dataset.i||'';draw();});
     if(fk){const x=document.querySelector(`[data-sar="${fk[0]}"] [data-saf="${fk[1]}"]`);if(x){x.focus();try{if(fk[2]!=null)x.setSelectionRange(fk[2],fk[2]);}catch(_){}}}
     sum();};
   const valid=()=>rows.filter(r=>K==='move'?(r.from&&r.to&&+r.qf>0&&+r.ratio>0):(r.item&&+r.d>0));
