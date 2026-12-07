@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.08-1';
+const APP_VERSION='2026.12.08-2';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -10476,6 +10476,91 @@ async function runVelocity(){
   }catch(e){toast('Failed: '+(e.message||e),true);}
 }
 async function pushAll(){if(!window.confirm('Push ALL system stock to Square? This overwrites Square’s counts with this system’s for every location. Use only for a full reconcile.'))return;toast('Pushing stock to Square…');let n=0,bad=0;for(const l of S.locations){if(!l.square_location_id)continue;try{const{data,error}=await sb.functions.invoke('square-push',{body:{mode:'reconcile',location_id:l.id}});if(error||(data&&data.error))bad++;else n++;}catch(e){bad++;}}logEvent('Pushed all stock to Square ('+n+' locations'+(bad?', '+bad+' failed':'')+')');toast('Pushed '+n+' location(s) to Square'+(bad?' · '+bad+' failed — see Square Sync → Sync log':''),!!bad);if(route==='settings')renderSyncHealth();}
+/* (click-anything: see below) */
+
+/* =====================================================================
+   CLICK ANYTHING (any screen):
+   • an item's code chip  → quick look: on hand at each centre, storage location / aisles, best-before dates
+   • a centre in the quick look → that item's movement history there
+   • an aisle / location   → what is stored there (and its history)
+   • a TR- / PO- / GRN- / INV- / CN- / ST- code → opens that transfer, order, receipt, invoice, credit note or count
+   Opens on top of whatever you're doing; Esc or ✕ closes it.
+   ===================================================================== */
+const DOC_RE=/^(TR|PO|GRN|INV|CN|ST)-\d+[A-Z0-9-]*$/i;
+(function(){const st=document.createElement('style');st.textContent=`
+  .icode{cursor:pointer}.icode:hover{border-color:var(--accent);color:var(--accent-ink,var(--accent))}
+  .doclink{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px}.doclink:hover{color:var(--accent-ink,var(--accent))}
+  #peek{position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.35);display:flex;align-items:flex-start;justify-content:center;padding:6vh 12px;overflow:auto}
+  #peek .pk-box{background:var(--surface);color:var(--ink);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.25);width:min(760px,100%);padding:16px 18px}
+  #peek .pk-h{display:flex;gap:10px;align-items:flex-start;margin-bottom:10px}#peek .pk-h h3{font-size:16px;margin:0;flex:1}
+  #peek table{min-width:0;width:100%}#peek .pk-chip{display:inline-block;margin:1px 5px 2px 0;padding:1px 7px;border-radius:6px;border:1px solid var(--border);background:var(--surface-2);font-size:12px;white-space:nowrap}
+  #peek .pk-link{cursor:pointer;color:var(--accent-ink,var(--accent));text-decoration:underline dotted;text-underline-offset:2px}
+  #peek .pk-x{border:0;background:transparent;font-size:20px;line-height:1;cursor:pointer;color:var(--muted)}`;document.head.appendChild(st);})();
+let PEEK=[];   // back stack
+function peekClose(){const p=document.getElementById('peek');if(p)p.remove();PEEK=[];}
+let PEEK_ID=null;   // item the current view is about (for re-wiring after Back)
+function peekShow(html,push){let p=document.getElementById('peek');
+  if(!p){p=document.createElement('div');p.id='peek';p.onclick=e=>{if(e.target===p)peekClose();};document.body.appendChild(p);}
+  if(push!==false)PEEK.push({html,id:PEEK_ID});else if(PEEK.length)html=PEEK[PEEK.length-1].html;
+  p.innerHTML=`<div class="pk-box">${PEEK.length>1?`<button type="button" class="btn sm" data-pkback style="margin-bottom:8px">‹ Back</button>`:''}${html}</div>`;
+  const bk=p.querySelector('[data-pkback]');if(bk)bk.onclick=()=>{PEEK.pop();const top=PEEK[PEEK.length-1];PEEK_ID=top.id;peekShow(top.html,false);peekWire(top.id);};
+  const x=p.querySelector('.pk-x');if(x)x.onclick=peekClose;}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('peek')){e.stopPropagation();peekClose();}},true);
+const pkQty=(pk,it)=>ppc(it)?`<b>${boxDec(pk,it)}</b> bx <span style="color:var(--faint);font-size:11.5px">(${Math.round(pk)} pk)</span>`:`<b>${Math.round(pk)}</b> pk`;
+function itemPeek(id){const it=item(id);if(!it||!it.id)return;PEEK_ID=id;
+  const locs=visLocs().map(l=>loc(l)).filter(l=>l&&l.id&&l.active!==false);
+  const rows=locs.map(l=>{const oh=onHand(l.id,id)||0;const bins=binsFor(l.id,id).filter(b=>(+b.qty||0)>0);const bc=batchComp(l.id,id);const sv=binOf(l.id,id);
+      if(!oh&&!bins.length&&!bc.batches.length&&!(sv.area||sv.aisle))return null;return {l,oh,bins,bc,sv};}).filter(Boolean)
+    .sort((a,b)=>(b.l.is_hub?1:0)-(a.l.is_hub?1:0)||b.oh-a.oh);
+  const locCell=r=>{const chips=[];const named=r.bins.filter(b=>(b.area||'').trim()||(b.aisle||'').trim());
+      named.forEach(b=>chips.push(`<span class="pk-chip pk-link" data-pkaisle="${esc(r.l.id)}|${esc(b.area||'')}|${esc(b.aisle||'')}">${esc(b.area||'—')}${b.aisle?' · '+esc(b.aisle):''} <span style="color:var(--muted)">${ppc(it)?boxDec(+b.qty,it)+' bx':b.qty}</span></span>`));
+      if(!named.length&&(r.sv.area||r.sv.aisle))chips.push(`<span class="pk-chip pk-link" data-pkaisle="${esc(r.l.id)}|${esc(r.sv.area||'')}|${esc(r.sv.aisle||'')}">${esc(r.sv.area||'—')}${r.sv.aisle?' · '+esc(r.sv.aisle):''}</span>`);
+      return chips.join('')||'<span style="color:var(--warn);font-size:12px">not recorded</span>';};
+  const bbCell=r=>r.bc.batches.length||r.bc.untracked?r.bc.batches.map(b=>`<span class="pk-chip" style="border-color:${expColor(b.expiry)}">${fmtDate(b.expiry)} <span style="color:var(--muted)">${ppc(it)?boxDec(b.qty,it)+' bx':Math.round(b.qty)}</span></span>`).join('')+(r.bc.untracked>0?`<span class="pk-chip" style="color:var(--muted)">no date ${ppc(it)?boxDec(r.bc.untracked,it)+' bx':Math.round(r.bc.untracked)}</span>`:''):'<span style="color:var(--faint)">—</span>';
+  const tot=rows.reduce((a,r)=>a+r.oh,0);
+  peekShow(`<div class="pk-h"><div style="flex:1"><h3><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</h3><div style="font-size:12.5px;color:var(--muted);margin-top:3px">${esc(it.category||'')}${ppc(it)?' · '+ppc(it)+' pk / box':''}${it.price?' · '+money(it.price):''} · total ${pkQty(tot,it)}</div></div>
+      <button type="button" class="btn sm" data-pkfull="${id}">Full details</button><button type="button" class="pk-x" title="Close">✕</button></div>
+    ${rows.length?`<div class="tablewrap" style="border:none;box-shadow:none"><table><thead><tr><th>Centre</th><th class="num">On hand</th><th>Location / aisle</th><th>Best before</th></tr></thead><tbody>${rows.map(r=>`<tr><td><span class="pk-link" data-pkhist="${r.l.id}" title="Movement history here">${esc(r.l.name)}</span></td><td class="num tnum" style="white-space:nowrap;${r.oh<0?'color:var(--crit)':''}">${pkQty(r.oh,it)}</td><td>${locCell(r)}</td><td>${bbCell(r)}</td></tr>`).join('')}</tbody></table></div>`
+      :`<div class="card empty" style="padding:16px">${svg(I.box,24)}<div>No stock at your centres.</div></div>`}
+    <div class="hint" style="margin-top:8px">Click a centre for this item’s history there, or a location to see what’s stored in it.</div>`);
+  peekWire(id);}
+function peekWire(id){const p=document.getElementById('peek');if(!p)return;
+  p.querySelectorAll('[data-pkfull]').forEach(b=>b.onclick=()=>{peekClose();openItem(b.dataset.pkfull);});
+  p.querySelectorAll('[data-pkhist]').forEach(b=>b.onclick=()=>peekHistory(id,b.dataset.pkhist));
+  p.querySelectorAll('[data-pkaisle]').forEach(b=>b.onclick=()=>{const[l,a,ai]=b.dataset.pkaisle.split('|');peekLocation(l,a,ai);});
+  p.querySelectorAll('[data-pkitem]').forEach(b=>b.onclick=()=>itemPeek(b.dataset.pkitem));}
+const PK_KIND={sale:'Sale',transfer_in:'Transfer in',transfer_out:'Transfer out',transfer_picked:'Picked for transfer',transfer_unpicked:'Pick cancelled',purchase:'PO received',receipt:'Supplier receipt',stocktake:'Stock take',damage:'Damage',write_off:'Write-off',found:'Found',correction:'Correction',reversal:'Reversal',return:'Return',adjustment:'Adjustment',mfg_output:'Manufactured',mfg_reversal:'Manufacturing reversal'};
+async function peekHistory(id,locId){const it=item(id);PEEK_ID=id;
+  peekShow(`<div class="pk-h"><h3>${esc(it.name)} — ${esc(loc(locId).name)}</h3><button type="button" class="pk-x">✕</button></div><div id="pk-hist" style="color:var(--muted)">Loading…</div>`);
+  let rows=[];try{const{data,error}=await sb.from('stock_ledger').select('ts,kind,qty_delta,reference,note').eq('item_id',id).eq('location_id',locId).order('ts',{ascending:false}).limit(100);if(error)throw error;rows=data||[];}catch(e){const el=document.getElementById('pk-hist');if(el)el.textContent='Could not load: '+(e.message||e);return;}
+  const el=document.getElementById('pk-hist');if(!el)return;
+  el.innerHTML=rows.length?`<div class="tablewrap" style="border:none;box-shadow:none;max-height:60vh;overflow:auto"><table><thead><tr><th>When</th><th>What</th><th class="num">Change</th><th>Ref</th></tr></thead><tbody>${rows.map(r=>`<tr><td style="white-space:nowrap;font-size:12.5px">${fmtDT(r.ts)}</td><td>${esc(PK_KIND[r.kind]||r.kind)}${r.note?`<div style="font-size:11.5px;color:var(--faint)">${esc(String(r.note).slice(0,80))}</div>`:''}</td><td class="num tnum" style="color:${r.qty_delta<0?'var(--crit)':'var(--good)'}">${r.qty_delta>0?'+':''}${ppc(it)?boxDec(r.qty_delta,it)+' bx':r.qty_delta}</td><td>${r.reference&&DOC_RE.test(String(r.reference).trim())?`<span class="pk-link" data-pkdoc="${esc(r.reference)}">${esc(r.reference)}</span>`:`<span style="font-size:11.5px;color:var(--faint)">${esc(String(r.reference||'').slice(0,24))}</span>`}</td></tr>`).join('')}</tbody></table></div><div class="hint">Latest 100 movements.</div>`:'No movements recorded here.';
+  el.querySelectorAll('[data-pkdoc]').forEach(b=>b.onclick=()=>openDoc(b.dataset.pkdoc));}
+function peekLocation(locId,area,aisle){area=area||'';aisle=aisle||'';PEEK_ID=null;
+  const here=[];(S.allItems||S.items).forEach(it=>{const bins=binsFor(locId,it.id).filter(b=>(+b.qty||0)>0&&(b.area||'')===area&&(b.aisle||'')===aisle);const q=bins.reduce((a,b)=>a+(+b.qty||0),0);const sv=binOf(locId,it.id);
+    if(q>0||((sv.area||'')===area&&(sv.aisle||'')===aisle&&(area||aisle)))here.push({it,q:q||null,oh:onHand(locId,it.id)||0});});
+  here.sort((a,b)=>a.it.name.localeCompare(b.it.name));
+  peekShow(`<div class="pk-h"><h3>${esc(loc(locId).name)} — ${esc(area||'—')}${aisle?' · aisle '+esc(aisle):''}</h3><button type="button" class="pk-x">✕</button></div>
+    ${here.length?`<div class="tablewrap" style="border:none;box-shadow:none;max-height:60vh;overflow:auto"><table><thead><tr><th>Item stored here</th><th class="num">Here</th><th class="num">On hand (centre)</th></tr></thead><tbody>${here.map(h=>`<tr><td><span class="pk-link" data-pkitem="${h.it.id}"><span class="icode" style="pointer-events:none">${esc(h.it.sku||'')}</span>${esc(h.it.name)}</span></td><td class="num tnum">${h.q!=null?(ppc(h.it)?boxDec(h.q,h.it)+' bx':h.q):'<span style="color:var(--faint)">saved location</span>'}</td><td class="num tnum">${ppc(h.it)?boxDec(h.oh,h.it)+' bx':h.oh}</td></tr>`).join('')}</tbody></table></div><div class="hint">Click an item to see all its stock, locations and best-before dates.</div>`:'Nothing recorded in this location.'}`);
+  peekWire(null);}
+function openDoc(code){code=String(code||'').trim().toUpperCase();const m=code.match(/^([A-Z]+)-/);if(!m)return;const k=m[1];
+  const find=(arr)=>(arr||[]).find(x=>String(x.code||'').toUpperCase()===code);let o;
+  if(k==='TR'&&(o=find(S.transfers))){peekClose();return openTransfer(o.id);}
+  if(k==='PO'&&(o=find(S.orders))){peekClose();return openOrder(o.id);}
+  if(k==='GRN'&&(o=find(S.receipts))){peekClose();return openReceipt(o.id);}
+  if(k==='ST'&&(o=find(S.stocktakes))){peekClose();return openStock(o.id);}
+  if(k==='INV'&&hasX('sales')&&(o=find(typeof invList!=='undefined'&&invList.length?invList:S.invoices))){peekClose();return openInvoice(o.id);}
+  if(k==='CN'&&hasX('sales')&&typeof invCredits!=='undefined'&&(o=find(invCredits))){peekClose();return openCreditNote(o.id);}
+  toast(code+' isn’t in your lists (it may belong to another centre, or be older than what’s loaded)',true);}
+/* one listener for the whole app */
+document.addEventListener('mouseover',e=>{const t=e.target;if(!t||t.nodeType!==1||t.classList.contains('doclink'))return;
+  if(t.closest('input,textarea,select,option,#peek .pk-link'))return;if(t.childElementCount>0)return;const tx=(t.textContent||'').trim();
+  if(tx.length<5||tx.length>20||!DOC_RE.test(tx))return;t.classList.add('doclink');t.title=t.title||('Open '+tx);},true);
+document.addEventListener('click',e=>{const t=e.target;if(!t||t.nodeType!==1)return;if(t.closest('input,textarea,select'))return;
+  const ic=t.closest('.icode');if(ic&&!ic.closest('#peek h3')&&!ic.closest('[data-pkitem]')){const code=(ic.textContent||'').trim().toLowerCase();if(code){const it=(S.allItems||S.items||[]).find(i=>String(i.sku||'').toLowerCase()===code)||(S.allItems||S.items||[]).find(i=>String(i.barcode||'').toLowerCase()===code);
+      if(it){e.preventDefault();e.stopPropagation();itemPeek(it.id);return;}}}
+  const dl=t.closest('.doclink');if(dl&&!dl.closest('#peek')){const tx=(dl.textContent||'').trim();if(DOC_RE.test(tx)){e.preventDefault();e.stopPropagation();openDoc(tx);}}},true);
+
 /* Mouse wheel over a focused number box changed the quantity — stop that everywhere: the box lets go of focus and the page scrolls */
 document.addEventListener('wheel',e=>{const el=document.activeElement;if(el&&el.tagName==='INPUT'&&el.type==='number'&&(e.target===el||el.contains(e.target)))el.blur();},{passive:true,capture:true});
 /* fire-and-forget system-event log; tolerant of the function not existing yet */
