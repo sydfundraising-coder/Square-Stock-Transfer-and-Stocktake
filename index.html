@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.08-2';
+const APP_VERSION='2026.12.08-3';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1396,7 +1396,8 @@ function areaField(locId,id,current,requiredHint){
   if(isHub(locId)){const opts=storeAreasAt(locId);return `<select id="${id}" data-hubarea="1"><option value="">— select area —</option>${opts.map(a=>`<option value="${esc(a)}"${a===(current||'')?' selected':''}>${esc(a)}</option>`).join('')}</select>${opts.length?'':`<div class="hint" style="color:var(--warn)">No areas defined for the warehouse yet — an Admin must add them in Locations → Storage areas.</div>`}`;}
   return `<input id="${id}" list="${id}-dl" value="${esc(current||'')}" placeholder="${requiredHint||'location (optional)'}"><datalist id="${id}-dl">${areasAt(locId).map(a=>`<option value="${esc(a)}"></option>`).join('')}</datalist>`;
 }
-async function setItemLocations(loc,rows,overwrite){if(!loc||!rows||!rows.length)return;try{await sb.rpc('set_item_locations',{p_loc:loc,p_rows:rows,p_overwrite:!!overwrite});}catch(e){console.error('set_item_locations',e);}}
+async function setItemLocations(loc,rows,overwrite){if(!loc||!rows||!rows.length)return;let er=null;try{({error:er}=await sb.rpc('set_item_locations',{p_loc:loc,p_rows:rows,p_overwrite:!!overwrite}));}catch(e){er=e;}
+  if(er){console.error('set_item_locations',er);toast('Stock saved, but the storage location could not be saved for '+rows.length+' item(s): '+(er.message||er)+' — use Set location on the item',true);}}
 /* ---- saved storage areas + aisles for EVERY centre (pick from a list, or add a new one inline) ---- */
 async function reloadStoreAreas(){try{const{data}=await sb.from('store_areas').select('*');S.storeAreas=data||[];}catch(e){console.error('reloadStoreAreas',e);}}
 function savedAreas(loc){const m=(S.storeAreas||[]).filter(a=>a.location_id===loc&&(a.kind==='area'||!a.kind)&&a.active!==false).map(a=>a.name);return [...new Set([...m,...areasAt(loc)])].filter(Boolean).sort((a,b)=>a.localeCompare(b));}
@@ -1497,7 +1498,8 @@ const binsFor=(l,i)=>((S.bins2&&S.bins2[l+'__'+i])||[]);
 const binTotal=(l,i)=>binsFor(l,i).reduce((s,b)=>s+(+b.qty||0),0);
 function binSeqHtml(l,i){const a=binsFor(l,i);if(!a.length)return '';return a.map((b,ix)=>`<span style="display:inline-block;margin:1px 5px 1px 0;padding:1px 6px;border-radius:6px;background:${ix===0?'var(--good-bg,rgba(34,160,90,.14))':'var(--surface)'};border:1px solid var(--border)"><b style="color:${ix===0?'var(--good)':'var(--muted)'}">${ix+1}.</b> ${esc(b.area||'—')}${b.aisle?' · '+esc(b.aisle):''} <b>(${b.qty})</b></span>`).join('').replace(/> — <b>/g,'> <i style="color:var(--warn)">location not recorded</i> <b>');}
 // Add received stock to the hub's bin ledger (no-op for non-hub centres).
-async function binReceiveLines(locId,lines){if(!isHub(locId))return;let did=false;for(const l of (lines||[])){const q=+l.qty||0;if(!l.item||q<=0)continue;try{await sb.rpc('bin_receive',{p_loc:locId,p_item:l.item,p_area:l.area||'',p_aisle:l.aisle||'',p_qty:q});did=true;}catch(e){console.error('bin_receive',e);}}if(did){await loadBins();renderView();}}
+async function binReceiveLines(locId,lines){if(!isHub(locId))return;let did=false,fail=0;for(const l of (lines||[])){const q=+l.qty||0;if(!l.item||q<=0)continue;let er=null;try{({error:er}=await sb.rpc('bin_receive',{p_loc:locId,p_item:l.item,p_area:l.area||'',p_aisle:l.aisle||'',p_qty:q}));}catch(e){er=e;}if(er){console.error('bin_receive',er);fail++;}else did=true;}
+  if(fail)toast('Stock saved, but '+fail+' warehouse location line(s) could not be recorded — use Set location on those items',true);if(did){await loadBins();renderView();}}
 /* ---- best-before / expiry batches (FEFO) ---- */
 async function loadBatches(){try{const rows=await ssFetchAll('stock_batches','expiry_date');const m={};rows.forEach(r=>{const k=r.location_id+'__'+r.item_id;(m[k]=m[k]||[]).push({qty:+r.qty||0,expiry:r.expiry_date,rc:r.received_at,ref:r.ref});});Object.values(m).forEach(a=>a.sort((x,y)=>(x.expiry<y.expiry?-1:x.expiry>y.expiry?1:0)));S.batches=m;}catch(e){console.error('loadBatches',e);}}
 // Record a received batch (mandatory expiry) for each line, then refresh.
@@ -4820,7 +4822,8 @@ function openOrder(id){
   const storedAt=id=>{const bl=binsFor(o.location_id,id).filter(b=>(+b.qty||0)>0&&((b.area||'').trim()||(b.aisle||'').trim()));const sv=binLabel(o.location_id,id);
     const parts=bl.map(b=>esc((b.area||'')+(b.aisle?' · '+b.aisle:''))+` <span style="color:var(--faint)">(${ppc(item(id))?boxDec(+b.qty,item(id))+' bx':b.qty})</span>`);
     if(!parts.length&&sv)parts.push(esc(sv));return parts.length?`<div style="font-size:11.5px;color:var(--muted);margin-top:2px">${svg(I.location,11)} Stored at: ${parts.join(' · ')}</div>`:`<div style="font-size:11.5px;color:var(--warn);margin-top:2px">${svg(I.location,11)} No storage location recorded <button type="button" class="lnk" data-osetloc="${id}" style="font-size:11.5px">Set location</button></div>`;};
-  const rows=(o.lines||[]).map(l=>{const it=item(l.item_id);const pc=ppc(it);return `<tr><td><div style="font-weight:600"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div>${o.status==='received'?storedAt(l.item_id):newAtTag(it,o.location_id)}${l.added_on_receipt?'<div style="font-size:11px;color:var(--accent-ink,#0b6b63)">Added while receiving</div>':''}</td><td class="num tnum">${l.qty}${pc?`<div style="font-size:10px;color:var(--faint)">${bxTag(l.qty,it)}</div>`:''}</td><td class="num tnum">${money(l.unit_cost)}</td><td class="num tnum">${money(l.qty*l.unit_cost)}</td></tr>${(l.supplier_use_by||[]).length&&o.status!=='received'?`<tr><td colspan="4" style="padding-top:0;border-top:0;font-size:11.5px;color:var(--muted)">Supplier use-by: ${(l.supplier_use_by||[]).map(d=>esc(fmtDate(d))).join(', ')}</td></tr>`:''}`;}).join('');
+  const noLoc=o.status==='received'?(o.lines||[]).filter(l=>!binLabel(o.location_id,l.item_id)&&!binsFor(o.location_id,l.item_id).some(b=>(+b.qty||0)>0&&((b.area||'').trim()||(b.aisle||'').trim()))):[];
+  const rows=(noLoc.length&&(!scoped()||mine(o.location_id))?`<tr><td colspan="4" style="background:var(--warn-soft,#fff6e5)"><b style="color:var(--warn,#b26a00)">${noLoc.length} item${noLoc.length===1?' has':'s have'} no storage location recorded.</b> <button type="button" class="btn sm" id="o-setlocs">Set locations for these items</button></td></tr>`:'')+(o.lines||[]).map(l=>{const it=item(l.item_id);const pc=ppc(it);return `<tr><td><div style="font-weight:600"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div>${o.status==='received'?storedAt(l.item_id):newAtTag(it,o.location_id)}${l.added_on_receipt?'<div style="font-size:11px;color:var(--accent-ink,#0b6b63)">Added while receiving</div>':''}</td><td class="num tnum">${l.qty}${pc?`<div style="font-size:10px;color:var(--faint)">${bxTag(l.qty,it)}</div>`:''}</td><td class="num tnum">${money(l.unit_cost)}</td><td class="num tnum">${money(l.qty*l.unit_cost)}</td></tr>${(l.supplier_use_by||[]).length&&o.status!=='received'?`<tr><td colspan="4" style="padding-top:0;border-top:0;font-size:11.5px;color:var(--muted)">Supplier use-by: ${(l.supplier_use_by||[]).map(d=>esc(fmtDate(d))).join(', ')}</td></tr>`:''}`;}).join('');
   let act='';
   if(o.status==='cancelled'&&hasX('reverse'))act=`<button class="btn" style="color:var(--crit);border-color:var(--crit)" data-opurge="${o.id}">${svg(I.x,15)} Delete permanently</button>`;
   if(o.status==='placed'&&canRecvOrder(o))act=`<button class="btn" data-oship="${o.id}">Mark shipped</button><button class="btn primary" data-orecv="${o.id}">${svg(I.box,16)} Receive</button>`;
@@ -4845,6 +4848,7 @@ function openOrder(id){
     +(o.emailed_at?`<div class="banner info" style="margin-bottom:12px">${svg(I.order,17)}<div>Emailed to the supplier ${fmtDT(o.emailed_at)}${o.emailed_to?' ('+esc(o.emailed_to)+')':''}.</div></div>`:'');
   slideover(o.code,supplier(o.supplier_id).name+' → '+loc(o.location_id).code,sent+body,share+act);
   document.querySelectorAll('[data-osetloc]').forEach(b=>b.onclick=()=>openSetLocation(b.dataset.osetloc));
+  {const bl=document.getElementById('o-setlocs');if(bl)bl.onclick=()=>poSetLocations(o);}
   const q=s=>document.querySelector(s);
   const bp=q(`[data-opdf="${o.id}"]`);if(bp)bp.onclick=()=>poPdf(o,'save');
   const bx=q(`[data-oxls="${o.id}"]`);if(bx)bx.onclick=()=>poExcel(o);
@@ -7017,6 +7021,7 @@ function openSetLocation(itemId){
     const lc=document.getElementById('sl-loc').value,area=document.getElementById('sl-area').value.trim(),aisle=document.getElementById('sl-aisle').value.trim();
     const{error}=await sb.rpc('set_item_locations',{p_loc:lc,p_rows:[{item:itemId,area,aisle}],p_overwrite:true});
     if(error)return toast(error.message||'Failed',true);
+    if(isHub(lc)){try{await sb.rpc('fix_item_location',{p_loc:lc,p_item:itemId});await loadBins();}catch(e){}}   // migration 120
     closeOverlay();toast('Location updated');await refreshOps([lc]);
   };
 }
@@ -10250,6 +10255,23 @@ function porAddItem(o,presetId){
   q.oninput=draw;sel.onchange=showInfo;q.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const b=document.getElementById('pa-bx');if(b){b.focus();b.select();}}};
   draw();setTimeout(()=>(pre?document.getElementById('pa-bx'):q).focus(),50);
 }
+/* set the storage location of several items on a received order at once (migration 120 also places warehouse stock there) */
+function poSetLocations(o){const lc=o.location_id;
+  const list=(o.lines||[]).filter(l=>!binLabel(lc,l.item_id)&&!binsFor(lc,l.item_id).some(b=>(+b.qty||0)>0&&((b.area||'').trim()||(b.aisle||'').trim())));
+  if(!list.length)return toast('Every item on '+o.code+' has a location');
+  const areas=savedAreas(lc),aisles=savedAisles(lc);
+  stackConfirm('Set storage locations',o.code+' · '+loc(lc).name,`<datalist id="psl-areas">${areas.map(a=>`<option value="${esc(a)}">`).join('')}</datalist><datalist id="psl-aisles">${aisles.map(a=>`<option value="${esc(a)}">`).join('')}</datalist>
+    <div class="hint" style="margin-bottom:8px">Type or pick the store area and aisle where each item is. Fill the first row and use <b>Copy down</b> if they’re all in one place.</div>
+    <div style="max-height:52vh;overflow:auto"><table style="min-width:0;font-size:13px"><thead><tr><th>Item</th><th>Store area</th><th>Aisle</th></tr></thead><tbody>${list.map((l,ix)=>{const it=item(l.item_id);return `<tr><td><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</td><td><input list="psl-areas" data-psla="${l.item_id}" style="width:140px"></td><td><input list="psl-aisles" data-psli="${l.item_id}" style="width:100px">${ix===0&&list.length>1?' <button type="button" class="lnk" id="psl-copy" style="font-size:11.5px">Copy down</button>':''}</td></tr>`;}).join('')}</tbody></table></div>`,
+    {okLabel:'Save locations',cancelLabel:'Cancel',onOk:async()=>{
+      const rows=list.map(l=>({item:l.item_id,area:((document.querySelector(`[data-psla="${l.item_id}"]`)||{}).value||'').trim(),aisle:((document.querySelector(`[data-psli="${l.item_id}"]`)||{}).value||'').trim()})).filter(r=>r.area||r.aisle);
+      if(!rows.length)return toast('Nothing entered',true);
+      const{error}=await sb.rpc('set_item_locations',{p_loc:lc,p_rows:rows,p_overwrite:true});if(error)return toast(error.message,true);
+      if(isHub(lc)){for(const r of rows){try{await sb.rpc('fix_item_location',{p_loc:lc,p_item:r.item});}catch(e){}}try{await loadBins();}catch(e){}}
+      toast(rows.length+' location'+(rows.length===1?'':'s')+' saved');await refreshOps([lc]);openOrder(o.id);}});
+  const cp=document.getElementById('psl-copy');if(cp)cp.onclick=()=>{const a=(document.querySelector(`[data-psla="${list[0].item_id}"]`)||{}).value||'',i=(document.querySelector(`[data-psli="${list[0].item_id}"]`)||{}).value||'';
+    list.forEach(l=>{const x=document.querySelector(`[data-psla="${l.item_id}"]`),y=document.querySelector(`[data-psli="${l.item_id}"]`);if(x&&!x.value)x.value=a;if(y&&!y.value)y.value=i;});};
+}
 function porWireFind(o){
   const inp=document.getElementById('por-scan');if(!inp)return;
   inp.oninput=()=>porFilter(inp.value);
@@ -10413,13 +10435,21 @@ function doReceiveOrder(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
     if(rcvStop({hub,lines:(o.lines||[]).map(l=>({key:l.item_id,max:pk2boxWhole(+l.qty||0,item(l.item_id)),maxLbl:'ordered',cost:true}))}))return;
     const finish=async()=>{
       await rasStop();
-      const recv=(o.lines||[]).map(l=>{const ce=document.querySelector('[data-rcost="'+l.item_id+'"]');const cost=ce&&ce.value.trim()!==''?Math.max(0,+ce.value):+l.unit_cost||0;return {item:l.item_id,qty:box2pk(plCollect(l.item_id,hub).qty,item(l.item_id)),cost};});
-      const okR=await callRpc('receive_order',{p_id:id,p_note:note.trim()||null,p_recv:recv},'Order received',{location_id:o.location_id,item_ids:(o.lines||[]).map(l=>l.item_id)});if(okR===undefined)return;
+      const recv=(o.lines||[]).map(l=>{const ce=document.querySelector('[data-rcost="'+l.item_id+'"]');const cost=ce&&ce.value.trim()!==''?Math.max(0,+ce.value):+l.unit_cost||0;const it=item(l.item_id);const c=plCollect(l.item_id,hub);
+        return {item:l.item_id,qty:box2pk(c.qty,it),cost,locs:(c.rows||[]).map(r=>({area:r.area||'',aisle:r.aisle||'',qty:box2pk(+r.qty||0,it)})).filter(r=>r.qty>0)};});
+      // stock + where it was put away, in ONE step (migration 120) — falls back to the older two-step way
+      let oneStep=true;let okR;
+      {const pr=await sb.rpc('receive_order_with_locations',{p_id:id,p_note:note.trim()||null,p_recv:recv});
+        if(pr.error&&/receive_order_with_locations|schema cache|does not exist/i.test(pr.error.message||''))oneStep=false;
+        else if(pr.error){toast(pr.error.message||'Receiving failed',true);return;}
+        else{okR=true;closeOverlay();toast('Order received');sb.functions.invoke('square-push',{body:{location_id:o.location_id,item_ids:(o.lines||[]).map(l=>l.item_id)}}).catch(()=>{});refreshOps([o.location_id]);}}
+      if(!oneStep){okR=await callRpc('receive_order',{p_id:id,p_note:note.trim()||null,p_recv:recv.map(({locs,...r})=>r)},'Order received',{location_id:o.location_id,item_ids:(o.lines||[]).map(l=>l.item_id)});if(okR===undefined)return;}
       const locPrimary=[],binRows=[],batchOps=[];
       for(const l of (o.lines||[])){const it=item(l.item_id);const c=plCollect(l.item_id,hub);if(!c.rows.length)continue;const prim=c.rows.slice().sort((a,b)=>(+b.qty||0)-(+a.qty||0))[0];if(prim&&(prim.area||prim.aisle))locPrimary.push({item:l.item_id,area:prim.area||'',aisle:prim.aisle||''});c.rows.forEach(r=>{const pk=box2pk(+r.qty||0,it);binRows.push({item:l.item_id,area:r.area||'',aisle:r.aisle||'',qty:pk});batchOps.push({item:l.item_id,qty:pk,exp:r.exp});});}
       {const bbFail=[];for(const b of batchOps){if((+b.qty||0)<=0)continue;let er=null;try{({error:er}=await sb.rpc('batch_add',{p_loc:o.location_id,p_item:b.item,p_qty:+b.qty||0,p_expiry:b.exp,p_source:'po',p_ref:o.code}));}catch(e){er=e;}if(er){console.error('batch_add',er);bbFail.push({item:b.item,qty:b.qty,exp:b.exp,msg:er.message||String(er)});}}if(bbFail.length)bbFailReport(o.location_id,o.code,'po',bbFail);}
-      try{if(locPrimary.length)await setItemLocations(o.location_id,locPrimary);
-      await binReceiveLines(o.location_id,binRows);}catch(e){console.error('locations / bins',e);}
+      if(!oneStep){try{if(locPrimary.length)await setItemLocations(o.location_id,locPrimary);
+        await binReceiveLines(o.location_id,binRows);}catch(e){console.error('locations / bins',e);}}
+      else{try{await loadBins();}catch(e){}}
       await plDeleteDraft('order',id);await loadBatches();};
     const disc=plDiscrepancies((o.lines||[]).map(l=>({key:l.item_id,name:item(l.item_id).name,expected:pk2boxWhole(+l.qty||0,item(l.item_id))})));
     if(disc.length)stackConfirm('Receiving doesn’t match the order',o.code,discrepancyHtml(disc),{okLabel:'Confirm anyway',cancelLabel:'Go back',danger:true,onOk:finish});
