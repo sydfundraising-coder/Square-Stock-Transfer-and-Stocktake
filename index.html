@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.08-3';
+const APP_VERSION='2026.12.08-5';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -3296,9 +3296,11 @@ async function vStockAdj(v){
     const f=item(a.from_item),t=item(a.to_item),it=item(a.item_id);
     const what=a.kind==='move'?`<div><span class="icode">${esc(f.sku||'')}</span>${esc(f.name)}</div><div style="color:var(--muted);font-size:12px">→ <span class="icode">${esc(t.sku||'')}</span>${esc(t.name)}</div>`:`<span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}${a.best_before?`<div style="font-size:11.5px;color:var(--muted)">BB ${fmtDate(a.best_before)}</div>`:''}`;
     const qty=a.kind==='move'?`<span style="color:var(--crit)">−${saQty(a.qty_from,f)}</span><div style="color:var(--good)">+${saQty(a.qty_to,t)}</div>${+a.ratio!==1?`<div style="font-size:11px;color:var(--faint)">1 : ${+a.ratio}</div>`:''}`:`<span style="color:${a.delta<0?'var(--crit)':'var(--good)'};font-weight:700">${a.delta>0?'+':''}${saQty(a.delta,it)}</span>`;
-    const acts=a.status==='pending'?(saCanApprove()?`<button class="btn sm primary" data-saok="${a.id}">Approve</button> <button class="btn sm" data-sano="${a.id}" style="color:var(--crit);border-color:var(--crit)">Reject</button>`:((ME&&a.requested_by===ME.id)||ROLE==='admin'?`<button class="btn sm" data-sacx="${a.id}">Cancel</button>`:'')):'';
+    const canEd=a.status==='pending'&&!HELPER&&(saCanApprove()||(ME&&a.requested_by===ME.id));
+    const acts=(canEd?`<button class="btn sm" data-saed="${a.id}">${svg(I.edit||I.settings,13)} Edit</button> `:'')+(a.status==='pending'?(saCanApprove()?`<button class="btn sm primary" data-saok="${a.id}">Approve</button> <button class="btn sm" data-sano="${a.id}" style="color:var(--crit);border-color:var(--crit)">Reject</button>`:((ME&&a.requested_by===ME.id)||ROLE==='admin'?`<button class="btn sm" data-sacx="${a.id}">Cancel</button>`:'')):'');
     return `<tr><td style="white-space:nowrap"><b class="mono">${esc(a.code||'')}</b><div class="oo-sub">${esc(loc(a.location_id).name)}</div><div class="oo-sub">${fmtDT(a.requested_at)} · ${esc(pname(a.requested_by))}</div></td><td>${esc(SA_KIND[a.kind]||a.kind)}</td><td style="font-size:13px">${what}</td><td class="num tnum" style="white-space:nowrap">${qty}</td><td style="font-size:12.5px;max-width:220px">${esc(a.reason)}${a.note?`<div class="oo-sub">${esc(a.note)}</div>`:''}</td><td>${saPill(a.status)}${a.decided_by&&a.status!=='pending'?`<div class="oo-sub">${esc(pname(a.decided_by))} · ${fmtDate(a.decided_at)}</div>`:''}${a.decision_note?`<div class="oo-sub">${esc(a.decision_note)}</div>`:''}</td><td style="white-space:nowrap;text-align:right">${acts}</td></tr>`;}).join('')}</tbody></table></div>`;
   const after=async(msg,locs)=>{toast(msg);await refreshOps(locs||[]);try{await loadBatches();}catch(e){}try{if(typeof loadBins==='function')await loadBins();}catch(e){}loadAdjCount();vStockAdj(v);};
+  body.querySelectorAll('[data-saed]').forEach(b=>b.onclick=()=>saEdit(saRows.find(x=>x.id===b.dataset.saed),()=>after('Adjustment updated',[])));
   body.querySelectorAll('[data-saok]').forEach(b=>b.onclick=()=>{const a=saRows.find(x=>x.id===b.dataset.saok);
     stackConfirm('Approve '+a.code,SA_KIND[a.kind]+' · '+loc(a.location_id).name,`<div>Stock will change at <b>${esc(loc(a.location_id).name)}</b> in the app and in Square.</div><div class="field" style="margin:10px 0 0"><label>Note (optional)</label><input id="sa-dn"></div>`,
       {okLabel:'Approve & apply',onOk:()=>{const n=(document.getElementById('sa-dn')||{}).value||'';(async()=>{const{error}=await sb.rpc('decide_stock_adjustment',{p_id:a.id,p_approve:true,p_note:n});if(error)return toast(error.message,true);await after(a.code+' applied',[a.location_id]);})();}});});
@@ -3308,12 +3310,44 @@ async function vStockAdj(v){
   body.querySelectorAll('[data-sacx]').forEach(b=>b.onclick=async()=>{if(!window.confirm('Cancel this adjustment request?'))return;const{error}=await sb.rpc('cancel_stock_adjustment',{p_id:b.dataset.sacx});if(error)return toast(error.message,true);await after('Request cancelled');});
 }
 function saItemOpts(){return saItems().map(i=>`<option value="${i.id}" data-c="${esc(i.sku||'')}" data-n="${esc(i.name)}">${esc(i.sku||'')} — ${esc(i.name)}</option>`).join('');}
+/* edit a pending adjustment (migration 122) */
+function saEdit(a,done){if(!a)return;const L=a.location_id;const io=saItemOpts();const mv=a.kind==='move';
+  const st='width:100%;padding:7px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink)';
+  const rs=SA_REASONS[a.kind]||[];const rOpts=[...new Set([a.reason,...rs])].filter(Boolean).map(r=>`<option${r===a.reason?' selected':''}>${esc(r)}</option>`).join('');
+  const neg=!mv&&(+a.delta<0);
+  stackConfirm('Edit '+(a.code||'adjustment'),(SA_KIND[a.kind]||a.kind)+' · '+loc(L).name+' · waiting for approval',`
+    <datalist id="sae-areas">${savedAreas(L).map(x=>`<option value="${esc(x)}">`).join('')}</datalist><datalist id="sae-aisles">${savedAisles(L).map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
+    ${mv?`<div class="field"><label>From code (taken off)</label><select id="sae-from" style="${st}"><option value="">Select item…</option>${io}</select></div>
+      <div class="grid2"><div class="field"><label>Quantity (packets of FROM)</label><input type="number" id="sae-qf" min="1" step="1" value="${+a.qty_from||''}" style="${st}"></div>
+        <div class="field"><label>1 FROM = ? TO</label><input type="number" id="sae-ratio" min="0.0001" step="any" value="${+a.ratio||1}" style="${st}"></div></div>
+      <div class="field"><label>To code (put on)</label><select id="sae-to" style="${st}"><option value="">Select item…</option>${io}</select></div>`
+     :`<div class="field"><label>Item</label><select id="sae-item" style="${st}"><option value="">Select item…</option>${io}</select></div>
+      <div class="field"><label>Quantity (packets)</label><div style="display:flex;gap:6px">${a.kind==='correction'?`<select id="sae-sign" style="${st};width:auto"><option value="1"${neg?'':' selected'}>+</option><option value="-1"${neg?' selected':''}>−</option></select>`:''}<input type="number" id="sae-d" min="1" step="1" value="${Math.abs(+a.delta||0)||''}" style="${st}"></div></div>`}
+    <div id="sae-plus" class="grid2"><div class="field"><label>${mv?'New best-before for the new code (blank = carry over)':'Best-before (if adding)'}</label><input type="date" id="sae-bb" value="${a.best_before?String(a.best_before).slice(0,10):''}" min="${today()}" style="${st}"></div>
+      <div class="field"><label>Put away at (area · aisle)</label><div style="display:flex;gap:6px"><input list="sae-areas" id="sae-area" value="${esc(a.to_area||'')}" placeholder="store area" style="${st}"><input list="sae-aisles" id="sae-aisle" value="${esc(a.to_aisle||'')}" placeholder="aisle" style="${st};width:110px"></div></div></div>
+    <div class="field"><label>Reason</label><select id="sae-reason" style="${st}">${rOpts}</select></div>
+    <div class="field"><label>Note</label><input id="sae-note" value="${esc(a.note||'')}" style="${st}"></div>
+    <div id="sae-info" class="hint"></div>`,
+    {okLabel:'Save changes',cancelLabel:'Cancel',onOk:async()=>{const g=id=>(document.getElementById(id)||{}).value;
+      const args={p_id:a.id,p_from:null,p_to:null,p_qty_from:null,p_ratio:null,p_item:null,p_delta:null,p_best_before:g('sae-bb')||null,p_reason:g('sae-reason')||a.reason,p_note:(g('sae-note')||'').trim()||null,p_area:(g('sae-area')||'').trim()||null,p_aisle:(g('sae-aisle')||'').trim()||null};
+      if(mv){args.p_from=g('sae-from');args.p_to=g('sae-to');args.p_qty_from=Math.round(+g('sae-qf')||0);args.p_ratio=+g('sae-ratio')||0;}
+      else{args.p_item=g('sae-item');args.p_delta=Math.round(+g('sae-d')||0)*(a.kind==='correction'?(+g('sae-sign')||1):1);if(args.p_delta<0){args.p_best_before=null;args.p_area=null;args.p_aisle=null;}}
+      const{error}=await sb.rpc('edit_stock_adjustment',args);
+      if(error)return toast(/edit_stock_adjustment|schema cache/i.test(error.message||'')?'Run 122_edit_stock_adjustment.sql in Supabase first':error.message,true);
+      if(done)done();}});
+  const set=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v||'';};
+  if(mv){set('sae-from',a.from_item);set('sae-to',a.to_item);}else set('sae-item',a.item_id);
+  const info=()=>{const el=document.getElementById('sae-info');if(!el)return;const g=id=>(document.getElementById(id)||{}).value;
+    if(mv){const f=item(g('sae-from')),t=item(g('sae-to')),qt=Math.round((+g('sae-qf')||0)*(+g('sae-ratio')||0));el.innerHTML=f.id?`On hand ${f.name}: <b>${onHand(L,f.id)}</b>${t.id&&qt?` · puts <b>+${qt}</b> pk on ${esc(t.name)}`:''}`:'';}
+    else{const it=item(g('sae-item'));const d=Math.round(+g('sae-d')||0)*(a.kind==='correction'?(+g('sae-sign')||1):1);const pl=document.getElementById('sae-plus');if(pl)pl.style.display=d<0?'none':'';el.innerHTML=it.id?`On hand: <b>${onHand(L,it.id)}</b>${d?` → <b>${onHand(L,it.id)+d}</b>`:''}`:'';}};
+  ['sae-from','sae-to','sae-qf','sae-ratio','sae-item','sae-d','sae-sign'].forEach(id=>{const e=document.getElementById(id);if(e){e.addEventListener('input',info);e.addEventListener('change',info);}});info();
+}
 function openStockAdj(kind,pre){
   const cs=saCentres();if(!cs.length)return toast('No centre available',true);
   let K=kind||'move';const L0=(pre&&pre.loc)||saCentre||(cs.find(c=>c.id===HOME)||cs[0]).id;
   const io=saItemOpts();
-  const blank=()=>K==='move'?{from:'',to:'',qf:'',ratio:'1'}:{item:'',sign:'1',d:'',bb:''};
-  let rows=[pre&&pre.item?(K==='move'?{from:pre.item,to:'',qf:'',ratio:'1'}:{item:pre.item,sign:'1',d:'',bb:''}):blank()];
+  const blank=()=>K==='move'?{from:'',to:'',qf:'',ratio:'1',tbb:'',area:'',aisle:''}:{item:'',sign:'1',d:'',bb:'',area:'',aisle:''};
+  let rows=[pre&&pre.item?(K==='move'?{from:pre.item,to:'',qf:'',ratio:'1',tbb:'',area:'',aisle:''}:{item:pre.item,sign:'1',d:'',bb:'',area:'',aisle:''}):blank()];
   modal('New stock adjustment','One or many items — move between codes, found stock or corrections',`
     <div class="sa-kinds">${Object.entries(SA_KIND).map(([k,l])=>`<button type="button" class="sa-k${k===K?' on':''}" data-sak="${k}"><b>${l}</b><small>${k==='move'?'Take stock off one code, put it on another':k==='found'?'Stock the system didn’t have (+)':'Fix the figure up or down (±)'}</small></button>`).join('')}</div>
     <section class="sec"><div class="grid2"><div class="field"><label>Centre</label><select id="sa-loc">${cs.map(c=>`<option value="${c.id}"${c.id===L0?' selected':''}>${esc(c.name)}</option>`).join('')}</select></div><div class="field"><label>Reason * <span style="font-weight:400;color:var(--faint)">(for every line)</span></label><select id="sa-reason"></select></div></div>
@@ -3327,16 +3361,25 @@ function openStockAdj(kind,pre){
   const st='width:100%;padding:7px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink)';
   let drawing=false;
   const draw=()=>{drawing=true;try{drawIn();}finally{drawing=false;}};
-  const drawIn=()=>{
+  // second line under each item: where the stock is put (and, for a move, a new best-before for the new code)
+  const saSub=(r,i,itemId,isMove)=>{const L=lc();const sv=itemId?binLabel(L,itemId):'';const cols=K==='move'?5:4;
+    return `<tr data-sar="${i}" class="sa-sub"><td colspan="${cols}" style="border-top:0;padding-top:0"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted)">
+      <span>Put away at</span><input list="sa-areas" data-saf="area" value="${esc(r.area||'')}" placeholder="${sv?esc(sv.split(' · ')[0]):'store area'}" style="${st};width:150px;padding:5px 7px">
+      <input list="sa-aisles" data-saf="aisle" value="${esc(r.aisle||'')}" placeholder="aisle" style="${st};width:100px;padding:5px 7px">
+      ${isMove?`<span style="margin-left:6px">New best-before for the new code</span><input type="date" data-saf="tbb" value="${esc(r.tbb||'')}" min="${today()}" style="${st};width:150px;padding:5px 7px" title="Leave blank to carry the old code’s dates over">`:''}
+      <span style="color:var(--faint)">${sv?'now: '+esc(sv)+' · ':''}optional${isMove?' — blank keeps the old dates / location':''}</span></div></td></tr>`;};
+  const dl=()=>{const L=lc();let h=document.getElementById('sa-dls');if(!h){h=document.createElement('div');h.id='sa-dls';$('sa-lines').parentNode.appendChild(h);}
+    h.innerHTML=`<datalist id="sa-areas">${savedAreas(L).map(a=>`<option value="${esc(a)}">`).join('')}</datalist><datalist id="sa-aisles">${savedAisles(L).map(a=>`<option value="${esc(a)}">`).join('')}</datalist>`;};
+  const drawIn=()=>{dl();
     const ae=document.activeElement;const fk=ae&&ae.tagName==='INPUT'&&ae.dataset&&ae.dataset.saf&&ae.closest('[data-sar]')?[ae.closest('[data-sar]').dataset.sar,ae.dataset.saf,ae.selectionStart]:null;
     const rs=SA_REASONS[K];const cur=$('sa-reason').value;$('sa-reason').innerHTML=`<option value="">Choose…</option>${rs.map(r=>`<option${r===cur?' selected':''}>${esc(r)}</option>`).join('')}`;
     const hdr=K==='move'?`<tr><th>From code (taken off)</th><th style="width:110px">Qty (pk)</th><th style="width:110px">1 FROM = ? TO</th><th>To code (put on)</th><th style="width:34px"></th></tr>`
       :`<tr><th>Item</th><th style="width:${K==='correction'?190:120}px">Qty (packets)</th><th style="width:150px">Best-before ${K==='found'?'(optional)':'(if adding)'}</th><th style="width:34px"></th></tr>`;
     $('sa-lines').innerHTML=`<div class="tablewrap" style="box-shadow:none;margin-bottom:8px"><table style="min-width:0"><thead>${hdr}</thead><tbody>${rows.map((r,i)=>{
       if(K==='move'){const f=item(r.from),t=item(r.to),qt=Math.round((+r.qf||0)*(+r.ratio||0));const over=r.from&&+r.qf>oh(r.from);
-        return `<tr data-sar="${i}"><td><select data-adji="from" data-saf="from" style="${st}"><option value="">Select item…</option>${io}</select><div class="hint" style="margin:2px 0 0;${over?'color:var(--crit);font-weight:600':''}">${r.from?'On hand '+oh(r.from)+(ppc(f)?' ('+boxDec(oh(r.from),f)+' bx)':''):''}</div></td><td><input type="number" min="1" step="1" data-saf="qf" value="${esc(r.qf)}" style="${st}"></td><td><input type="number" min="0.0001" step="any" data-saf="ratio" value="${esc(r.ratio)}" style="${st}"></td><td><select data-adji="to" data-saf="to" style="${st}"><option value="">Select item…</option>${io}</select><div class="hint" style="margin:2px 0 0">${r.to&&qt?'+'+qt+' pk'+(ppc(t)?' ('+boxDec(qt,t)+' bx)':''):''}</div></td><td>${rows.length>1?`<button type="button" class="rm" data-sax="${i}">${svg(I.x,15)}</button>`:''}</td></tr>`;}
+        return `<tr data-sar="${i}"><td><select data-adji="from" data-saf="from" style="${st}"><option value="">Select item…</option>${io}</select><div class="hint" style="margin:2px 0 0;${over?'color:var(--crit);font-weight:600':''}">${r.from?'On hand '+oh(r.from)+(ppc(f)?' ('+boxDec(oh(r.from),f)+' bx)':''):''}</div></td><td><input type="number" min="1" step="1" data-saf="qf" value="${esc(r.qf)}" style="${st}"></td><td><input type="number" min="0.0001" step="any" data-saf="ratio" value="${esc(r.ratio)}" style="${st}"></td><td><select data-adji="to" data-saf="to" style="${st}"><option value="">Select item…</option>${io}</select><div class="hint" style="margin:2px 0 0">${r.to&&qt?'+'+qt+' pk'+(ppc(t)?' ('+boxDec(qt,t)+' bx)':''):''}</div></td><td>${rows.length>1?`<button type="button" class="rm" data-sax="${i}">${svg(I.x,15)}</button>`:''}</td></tr>${saSub(r,i,r.to,true)}`;}
       const it=item(r.item),d=(+r.d||0)*(+r.sign||1);const showBB=K==='found'||(K==='correction'&&r.sign==='1');
-      return `<tr data-sar="${i}"><td><select data-adji="item" data-saf="item" style="${st}"><option value="">Select item…</option>${io}</select><div class="hint" style="margin:2px 0 0">${r.item?'On hand '+oh(r.item)+(d?' → <b>'+(oh(r.item)+d)+'</b>':''):''}</div></td><td><div style="display:flex;gap:4px">${K==='correction'?`<select data-saf="sign" style="${st};width:auto"><option value="1"${r.sign==='1'?' selected':''}>+</option><option value="-1"${r.sign==='-1'?' selected':''}>−</option></select>`:''}<input type="number" min="1" step="1" data-saf="d" value="${esc(r.d)}" style="${st}"></div>${d&&ppc(it)?`<div class="hint" style="margin:2px 0 0">${boxDec(Math.abs(d),it)} bx</div>`:''}</td><td>${showBB?`<input type="date" data-saf="bb" value="${esc(r.bb)}" min="${today()}" style="${st}">`:'<span style="color:var(--faint);font-size:12px">—</span>'}</td><td>${rows.length>1?`<button type="button" class="rm" data-sax="${i}">${svg(I.x,15)}</button>`:''}</td></tr>`;}).join('')}</tbody></table></div>`;
+      return `<tr data-sar="${i}"><td><select data-adji="item" data-saf="item" style="${st}"><option value="">Select item…</option>${io}</select><div class="hint" style="margin:2px 0 0">${r.item?'On hand '+oh(r.item)+(d?' → <b>'+(oh(r.item)+d)+'</b>':''):''}</div></td><td><div style="display:flex;gap:4px">${K==='correction'?`<select data-saf="sign" style="${st};width:auto"><option value="1"${r.sign==='1'?' selected':''}>+</option><option value="-1"${r.sign==='-1'?' selected':''}>−</option></select>`:''}<input type="number" min="1" step="1" data-saf="d" value="${esc(r.d)}" style="${st}"></div>${d&&ppc(it)?`<div class="hint" style="margin:2px 0 0">${boxDec(Math.abs(d),it)} bx</div>`:''}</td><td>${showBB?`<input type="date" data-saf="bb" value="${esc(r.bb)}" min="${today()}" style="${st}">`:'<span style="color:var(--faint);font-size:12px">—</span>'}</td><td>${rows.length>1?`<button type="button" class="rm" data-sax="${i}">${svg(I.x,15)}</button>`:''}</td></tr>${showBB?saSub(r,i,r.item,false):''}`;}).join('')}</tbody></table></div>`;
     rows.forEach((r,i)=>{const tr=document.querySelector(`[data-sar="${i}"]`);if(!tr)return;['from','to','item'].forEach(f=>{const s=tr.querySelector(`select[data-saf="${f}"]`);if(s)s.value=r[f]||'';});});
     document.querySelectorAll('[data-saf]').forEach(el=>{const ev=el.tagName==='SELECT'||el.type==='date'?'change':'input';el.addEventListener(ev,()=>{const i=+el.closest('[data-sar]').dataset.sar,f=el.dataset.saf;rows[i][f]=el.value;
       if(f==='to'){const fr=item(rows[i].from),t=item(el.value);if(fr.id&&t.id&&rows[i].ratio==='1'&&ppc(fr)&&!ppc(t)&&/carton|box|ctn/i.test(fr.name))rows[i].ratio=String(ppc(fr));}
@@ -3356,12 +3399,13 @@ function openStockAdj(kind,pre){
     if(K!=='move'&&new Set(v.map(r=>r.item)).size<v.length)return toast('The same item is on two lines — combine them',true);
     b.disabled=true;const done=[],fails=[];let applied=false;
     for(const r of v){const args={p_loc:L,p_kind:K,p_from:null,p_to:null,p_qty_from:null,p_ratio:null,p_item:null,p_delta:null,p_best_before:null,p_reason:reason,p_note:note||null};
-      if(K==='move'){args.p_from=r.from;args.p_to=r.to;args.p_qty_from=Math.round(+r.qf);args.p_ratio=+r.ratio;}
+      if(K==='move'){args.p_from=r.from;args.p_to=r.to;args.p_qty_from=Math.round(+r.qf);args.p_ratio=+r.ratio;if(r.tbb)args.p_best_before=r.tbb;}
       else{args.p_item=r.item;args.p_delta=Math.round(+r.d)*(+r.sign||1);if(r.bb&&args.p_delta>0)args.p_best_before=r.bb;}
+      if((r.area||'').trim()||(r.aisle||'').trim()){args.p_area=(r.area||'').trim()||null;args.p_aisle=(r.aisle||'').trim()||null;}
       const{data,error}=await sb.rpc('request_stock_adjustment',args);
       if(error)fails.push((item(K==='move'?r.from:r.item).name||'?')+': '+error.message);else{done.push(data.code);if(data.applied)applied=true;}}
     b.disabled=false;
-    if(fails.length&&!done.length)return toast(/request_stock_adjustment/.test(fails[0])?'Run 101_stock_adjustments.sql in Supabase first':fails[0],true);
+    if(fails.length&&!done.length)return toast(/request_stock_adjustment/.test(fails[0])?'Run 121_adjustment_location_best_before.sql in Supabase first':fails[0],true);
     closeOverlay();
     if(fails.length)stackConfirm('Some adjustments weren’t made',fails.length+' of '+(fails.length+done.length),`<ul style="margin:0 0 0 18px">${fails.map(f=>`<li>${esc(f)}</li>`).join('')}</ul>`,{okLabel:'OK',okOnly:true});
     toast(`${done.length} adjustment${done.length===1?'':'s'} ${applied?'applied — stock updated':'sent for approval'}`+(done.length<=3?' ('+done.join(', ')+')':''));
