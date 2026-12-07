@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.08-6';
+const APP_VERSION='2026.12.08-7';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -3286,6 +3286,8 @@ async function vStockAdj(v){
   document.getElementById('sa-tpl').onclick=saTemplate;document.getElementById('sa-up').onclick=()=>document.getElementById('sa-file').click();
   document.getElementById('sa-file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)saUpload(f);};
   document.getElementById('sa-csv').onclick=saExport;
+  // best-before dates and warehouse locations are needed to show where the stock is now
+  try{await Promise.all([S.batches?null:loadBatches(),S.bins2?null:loadBins()]);}catch(e){}
   const ids=saCentre?[saCentre]:cs.map(x=>x.id);
   const{data,error}=await sbAll(()=>{let q=sb.from('stock_adjustments').select('*').in('location_id',ids);if(saTab==='pending')q=q.eq('status','pending');return q.order('requested_at',{ascending:false});});
   const body=document.getElementById('sa-body');if(!body)return;
@@ -3294,7 +3296,9 @@ async function vStockAdj(v){
   if(!saRows.length){body.innerHTML=`<div class="card empty">${svg(I.check,30)}<div>${saTab==='pending'?'Nothing waiting for approval.':'No stock adjustments yet.'}</div></div>`;return;}
   body.innerHTML=`<div class="tablewrap"><table><thead><tr><th>Adjustment</th><th>Type</th><th>Item(s)</th><th class="num">Quantity</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody>${saRows.map(a=>{
     const f=item(a.from_item),t=item(a.to_item),it=item(a.item_id);
-    const what=a.kind==='move'?`<div><span class="icode">${esc(f.sku||'')}</span>${esc(f.name)}</div><div style="color:var(--muted);font-size:12px">→ <span class="icode">${esc(t.sku||'')}</span>${esc(t.name)}</div>`:`<span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}${a.best_before?`<div style="font-size:11.5px;color:var(--muted)">BB ${fmtDate(a.best_before)}</div>`:''}`;
+    const nowL=id=>a.status==='pending'&&id?`<div style="font-size:11px;color:var(--muted);line-height:1.5">${adjNowHtml(a.location_id,id)}</div>`:'';
+    const putL=(a.to_area||a.to_aisle||(a.kind==='move'&&a.best_before))?`<div style="font-size:11px;color:var(--accent-ink,#0b6b63)">→ ${a.to_area||a.to_aisle?'put at '+esc((a.to_area||'—')+(a.to_aisle?' · '+a.to_aisle:'')):''}${a.kind==='move'&&a.best_before?' · new BB '+fmtDate(a.best_before):''}</div>`:'';
+    const what=a.kind==='move'?`<div><span class="icode">${esc(f.sku||'')}</span>${esc(f.name)}</div>${nowL(a.from_item)}<div style="color:var(--muted);font-size:12px">→ <span class="icode">${esc(t.sku||'')}</span>${esc(t.name)}</div>${putL}`:`<span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}${nowL(a.item_id)}${a.best_before?`<div style="font-size:11.5px;color:var(--muted)">BB ${fmtDate(a.best_before)}</div>`:''}${putL}`;
     const qty=a.kind==='move'?`<span style="color:var(--crit)">−${saQty(a.qty_from,f)}</span><div style="color:var(--good)">+${saQty(a.qty_to,t)}</div>${+a.ratio!==1?`<div style="font-size:11px;color:var(--faint)">1 : ${+a.ratio}</div>`:''}`:`<span style="color:${a.delta<0?'var(--crit)':'var(--good)'};font-weight:700">${a.delta>0?'+':''}${saQty(a.delta,it)}</span>`;
     const canEd=a.status==='pending'&&!HELPER&&(saCanApprove()||(ME&&a.requested_by===ME.id));
     const acts=(canEd?`<button class="btn sm" data-saed="${a.id}">${svg(I.edit||I.settings,13)} Edit</button> `:'')+(a.status==='pending'?(saCanApprove()?`<button class="btn sm primary" data-saok="${a.id}">Approve</button> <button class="btn sm" data-sano="${a.id}" style="color:var(--crit);border-color:var(--crit)">Reject</button>`:((ME&&a.requested_by===ME.id)||ROLE==='admin'?`<button class="btn sm" data-sacx="${a.id}">Cancel</button>`:'')):'');
@@ -3310,6 +3314,12 @@ async function vStockAdj(v){
   body.querySelectorAll('[data-sacx]').forEach(b=>b.onclick=async()=>{if(!window.confirm('Cancel this adjustment request?'))return;const{error}=await sb.rpc('cancel_stock_adjustment',{p_id:b.dataset.sacx});if(error)return toast(error.message,true);await after('Request cancelled');});
 }
 function saItemOpts(){return saItems().map(i=>`<option value="${i.id}" data-c="${esc(i.sku||'')}" data-n="${esc(i.name)}">${esc(i.sku||'')} — ${esc(i.name)}</option>`).join('');}
+/* where an item's stock is now at a centre: storage location(s) + best-before dates (adjustments) */
+function adjNowHtml(L,id){if(!id)return '';const it=item(id);if(!it||!it.id)return '';const sv=binOf(L,id);
+  const bins=binsFor(L,id).filter(b=>(+b.qty||0)>0&&((b.area||'').trim()||(b.aisle||'').trim()));
+  const locs=bins.length?bins.map(b=>`${esc(b.area||'—')}${b.aisle?' · '+esc(b.aisle):''} <span style="color:var(--faint)">(${ppc(it)?boxDec(+b.qty,it)+' bx':b.qty})</span>`).join(', '):(sv.area||sv.aisle?esc((sv.area||'—')+(sv.aisle?' · '+sv.aisle:'')):'<span style="color:var(--warn)">no location recorded</span>');
+  const bc=batchComp(L,id);const bbs=bc.batches.length?bc.batches.map(b=>`${fmtDate(b.expiry)} <span style="color:var(--faint)">(${ppc(it)?boxDec(b.qty,it)+' bx':Math.round(b.qty)})</span>`).join(', '):'<span style="color:var(--faint)">no best-before recorded</span>';
+  return `${svg(I.location,11)} ${locs} &nbsp;·&nbsp; BB ${bbs} &nbsp;·&nbsp; on hand ${ppc(it)?boxDec(onHand(L,id),it)+' bx':onHand(L,id)}`;}
 /* edit a pending adjustment (migration 122) */
 function saEdit(a,done){if(!a)return;const L=a.location_id;const io=saItemOpts();const mv=a.kind==='move';
   const st='width:100%;padding:7px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink)';
@@ -3338,11 +3348,13 @@ function saEdit(a,done){if(!a)return;const L=a.location_id;const io=saItemOpts()
   const set=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v||'';};
   if(mv){set('sae-from',a.from_item);set('sae-to',a.to_item);}else set('sae-item',a.item_id);
   const info=()=>{const el=document.getElementById('sae-info');if(!el)return;const g=id=>(document.getElementById(id)||{}).value;
-    if(mv){const f=item(g('sae-from')),t=item(g('sae-to')),qt=Math.round((+g('sae-qf')||0)*(+g('sae-ratio')||0));el.innerHTML=f.id?`On hand ${f.name}: <b>${onHand(L,f.id)}</b>${t.id&&qt?` · puts <b>+${qt}</b> pk on ${esc(t.name)}`:''}`:'';}
-    else{const it=item(g('sae-item'));const d=Math.round(+g('sae-d')||0)*(a.kind==='correction'?(+g('sae-sign')||1):1);const pl=document.getElementById('sae-plus');if(pl)pl.style.display=d<0?'none':'';el.innerHTML=it.id?`On hand: <b>${onHand(L,it.id)}</b>${d?` → <b>${onHand(L,it.id)+d}</b>`:''}`:'';}};
+    if(mv){const f=item(g('sae-from')),t=item(g('sae-to')),qt=Math.round((+g('sae-qf')||0)*(+g('sae-ratio')||0));
+      el.innerHTML=(f.id?`<div><b>${esc(f.name)}</b> now: ${adjNowHtml(L,f.id)}</div>`:'')+(t.id?`<div><b>${esc(t.name)}</b> now: ${adjNowHtml(L,t.id)}</div>`:'')+(t.id&&qt?`<div>Puts <b>+${qt}</b> pk on ${esc(t.name)}</div>`:'');}
+    else{const it=item(g('sae-item'));const d=Math.round(+g('sae-d')||0)*(a.kind==='correction'?(+g('sae-sign')||1):1);const pl=document.getElementById('sae-plus');if(pl)pl.style.display=d<0?'none':'';el.innerHTML=it.id?`<div>Now: ${adjNowHtml(L,it.id)}</div>${d?`<div>On hand after: <b>${onHand(L,it.id)+d}</b></div>`:''}`:'';}};
   ['sae-from','sae-to','sae-qf','sae-ratio','sae-item','sae-d','sae-sign'].forEach(id=>{const e=document.getElementById(id);if(e){e.addEventListener('input',info);e.addEventListener('change',info);}});info();
 }
 function openStockAdj(kind,pre){
+  if(!S.batches||!S.bins2){Promise.all([S.batches?null:loadBatches(),S.bins2?null:loadBins()]).then(()=>{const b=document.getElementById('sa-lines');if(b){const e=document.getElementById('sa-loc');if(e)e.dispatchEvent(new Event('change'));}}).catch(()=>{});}
   const cs=saCentres();if(!cs.length)return toast('No centre available',true);
   let K=kind||'move';const L0=(pre&&pre.loc)||saCentre||(cs.find(c=>c.id===HOME)||cs[0]).id;
   const io=saItemOpts();
