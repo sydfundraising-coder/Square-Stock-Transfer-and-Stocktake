@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.08-9';
+const APP_VERSION='2026.12.08-10';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -2205,7 +2205,8 @@ function expWriteOff(list){if(!list.length)return;const one=list.length===1;
     {okLabel:one?'Write off':'Write off all',danger:true,onOk:async()=>{const note=((document.getElementById('ew-note')||{}).value||'').trim();
       if(notExp.length&&!note)return toast('Explain why stock that hasn’t expired yet is being written off',true);
       let ok=0;const fails=[];const locs=new Set();
-      for(let i=0;i<list.length;i++){const r=list[i];const q=Math.floor(+((document.querySelector(`[data-ewq="${i}"]`)||{}).value)||0);if(q<=0)continue;
+      const qs=list.map((r,i)=>Math.floor(+((document.querySelector(`[data-ewq="${i}"]`)||{}).value)||0));
+      for(let i=0;i<list.length;i++){const r=list[i];const q=qs[i];if(q<=0)continue;
         if(q>Math.round(r.qty)){fails.push(r.it.name+': only '+Math.round(r.qty)+' with that best-before');continue;}
         const reason='Best before '+fmtDate(r.expiry)+(r.dte>=0?' (not yet expired)':'')+(note?' — '+note:'')+' · from Near Expiry';
         const{error}=await sb.rpc('request_adjustment',{p_loc:r.loc,p_item:r.it.id,p_qty:q,p_kind:'expire',p_reason:reason});
@@ -10392,7 +10393,8 @@ function poSetBestBefore(o){const lc=o.location_id;
     <div class="hint" style="margin-bottom:8px">Enter the date on the pack for each item. <b>Packets</b> is how much of the stock (without a date) gets that date — it starts at what was received on this order, capped at what's on hand without a date. Fill the first date and use <b>Copy down</b> if they're all the same.</div>
     <div style="max-height:52vh;overflow:auto"><table style="min-width:0;font-size:13px"><thead><tr><th>Item</th><th>Best before</th><th class="num">Packets</th></tr></thead><tbody>${list.map((l,ix)=>{const it=item(l.item_id);const sug=(l.supplier_use_by||[]).filter(Boolean).map(d=>String(d).slice(0,10));return `<tr><td><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}<div style="font-size:11px;color:var(--faint)">${batchComp(lc,l.item_id).untracked} pk on hand without a date${sug.length?' · supplier use-by '+sug.map(d=>fmtDate(d)).join(', '):''}</div></td><td><input type="date" data-psbb="${l.item_id}" min="${today()}" value="${sug.length===1?sug[0]:''}" style="width:150px">${ix===0&&list.length>1?' <button type="button" class="lnk" id="psb-copy" style="font-size:11.5px">Copy down</button>':''}</td><td class="num"><input type="number" min="1" step="1" data-psbq="${l.item_id}" value="${dflt(l)}" style="width:90px;text-align:right">${ppc(it)?`<div style="font-size:10.5px;color:var(--faint)">${ppc(it)} pk/box</div>`:''}</td></tr>`;}).join('')}</tbody></table></div>`,
     {okLabel:'Save dates',cancelLabel:'Cancel',onOk:async()=>{let ok=0;const fails=[];
-      for(const l of list){const d=(document.querySelector(`[data-psbb="${l.item_id}"]`)||{}).value,q=Math.floor(+((document.querySelector(`[data-psbq="${l.item_id}"]`)||{}).value)||0);if(!d||q<=0)continue;
+      const vals=list.map(l=>({l,d:(document.querySelector(`[data-psbb="${l.item_id}"]`)||{}).value||'',q:Math.floor(+((document.querySelector(`[data-psbq="${l.item_id}"]`)||{}).value)||0)}));
+      for(const {l,d,q} of vals){if(!d||q<=0)continue;
         const cap=batchComp(lc,l.item_id).untracked;if(q>cap){fails.push(item(l.item_id).name+': only '+cap+' packets on hand without a date');continue;}
         const{error}=await sb.rpc('batch_add',{p_loc:lc,p_item:l.item_id,p_qty:q,p_expiry:d,p_source:'po',p_ref:o.code});if(error)fails.push(item(l.item_id).name+': '+error.message);else ok++;}
       if(!ok&&!fails.length)return toast('Nothing entered',true);
