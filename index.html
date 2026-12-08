@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.08-8';
+const APP_VERSION='2026.12.08-9';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -4924,12 +4924,16 @@ function openPoUseBy(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
     closeOverlay();toast('Supplier use-by dates saved');await refreshOps([]);};
 }
 function openOrder(id){
+  if((!S.batches||!S.bins2)&&!window._ooLoaded){window._ooLoaded=true;Promise.all([S.batches?null:loadBatches(),S.bins2?null:loadBins()]).then(()=>openOrder(id)).catch(()=>{});return;}
   const o=S.orders.find(x=>x.id===id);if(!o)return;
   const storedAt=id=>{const bl=binsFor(o.location_id,id).filter(b=>(+b.qty||0)>0&&((b.area||'').trim()||(b.aisle||'').trim()));const sv=binLabel(o.location_id,id);
     const parts=bl.map(b=>esc((b.area||'')+(b.aisle?' · '+b.aisle:''))+` <span style="color:var(--faint)">(${ppc(item(id))?boxDec(+b.qty,item(id))+' bx':b.qty})</span>`);
     if(!parts.length&&sv)parts.push(esc(sv));return parts.length?`<div style="font-size:11.5px;color:var(--muted);margin-top:2px">${svg(I.location,11)} Stored at: ${parts.join(' · ')}</div>`:`<div style="font-size:11.5px;color:var(--warn);margin-top:2px">${svg(I.location,11)} No storage location recorded <button type="button" class="lnk" data-osetloc="${id}" style="font-size:11.5px">Set location</button></div>`;};
+  const poBbOf=id=>((S.batches&&S.batches[o.location_id+'__'+id])||[]).filter(b=>b.ref===o.code&&(+b.qty||0)>0);
+  const noBb=o.status==='received'?(o.lines||[]).filter(l=>!poBbOf(l.item_id).length&&batchComp(o.location_id,l.item_id).untracked>0):[];
+  const bbLine=id=>{const bs=poBbOf(id);return bs.length?`<div style="font-size:11.5px;color:var(--muted)">${svg(I.hourglass||I.calendar,11)} Best before: ${bs.map(b=>`${fmtDate(b.expiry)} <span style="color:var(--faint)">(${ppc(item(id))?boxDec(+b.qty,item(id))+' bx':b.qty})</span>`).join(', ')}</div>`:(batchComp(o.location_id,id).untracked>0?`<div style="font-size:11.5px;color:var(--warn)">${svg(I.hourglass||I.calendar,11)} No best-before recorded</div>`:'');};
   const noLoc=o.status==='received'?(o.lines||[]).filter(l=>!binLabel(o.location_id,l.item_id)&&!binsFor(o.location_id,l.item_id).some(b=>(+b.qty||0)>0&&((b.area||'').trim()||(b.aisle||'').trim()))):[];
-  const rows=(noLoc.length&&(!scoped()||mine(o.location_id))?`<tr><td colspan="4" style="background:var(--warn-soft,#fff6e5)"><b style="color:var(--warn,#b26a00)">${noLoc.length} item${noLoc.length===1?' has':'s have'} no storage location recorded.</b> <button type="button" class="btn sm" id="o-setlocs">Set locations for these items</button></td></tr>`:'')+(o.lines||[]).map(l=>{const it=item(l.item_id);const pc=ppc(it);return `<tr><td><div style="font-weight:600"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div>${o.status==='received'?storedAt(l.item_id):newAtTag(it,o.location_id)}${l.added_on_receipt?'<div style="font-size:11px;color:var(--accent-ink,#0b6b63)">Added while receiving</div>':''}</td><td class="num tnum">${l.qty}${pc?`<div style="font-size:10px;color:var(--faint)">${bxTag(l.qty,it)}</div>`:''}</td><td class="num tnum">${money(l.unit_cost)}</td><td class="num tnum">${money(l.qty*l.unit_cost)}</td></tr>${(l.supplier_use_by||[]).length&&o.status!=='received'?`<tr><td colspan="4" style="padding-top:0;border-top:0;font-size:11.5px;color:var(--muted)">Supplier use-by: ${(l.supplier_use_by||[]).map(d=>esc(fmtDate(d))).join(', ')}</td></tr>`:''}`;}).join('');
+  const rows=(noBb.length&&!HELPER&&(!scoped()||mine(o.location_id))?`<tr><td colspan="4" style="background:var(--warn-soft,#fff6e5)"><b style="color:var(--warn,#b26a00)">${noBb.length} item${noBb.length===1?' has':'s have'} no best-before recorded.</b> <button type="button" class="btn sm" id="o-setbb">Set best-before dates</button></td></tr>`:'')+(noLoc.length&&(!scoped()||mine(o.location_id))?`<tr><td colspan="4" style="background:var(--warn-soft,#fff6e5)"><b style="color:var(--warn,#b26a00)">${noLoc.length} item${noLoc.length===1?' has':'s have'} no storage location recorded.</b> <button type="button" class="btn sm" id="o-setlocs">Set locations for these items</button></td></tr>`:'')+(o.lines||[]).map(l=>{const it=item(l.item_id);const pc=ppc(it);return `<tr><td><div style="font-weight:600"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div>${o.status==='received'?storedAt(l.item_id)+bbLine(l.item_id):newAtTag(it,o.location_id)}${l.added_on_receipt?'<div style="font-size:11px;color:var(--accent-ink,#0b6b63)">Added while receiving</div>':''}</td><td class="num tnum">${l.qty}${pc?`<div style="font-size:10px;color:var(--faint)">${bxTag(l.qty,it)}</div>`:''}</td><td class="num tnum">${money(l.unit_cost)}</td><td class="num tnum">${money(l.qty*l.unit_cost)}</td></tr>${(l.supplier_use_by||[]).length&&o.status!=='received'?`<tr><td colspan="4" style="padding-top:0;border-top:0;font-size:11.5px;color:var(--muted)">Supplier use-by: ${(l.supplier_use_by||[]).map(d=>esc(fmtDate(d))).join(', ')}</td></tr>`:''}`;}).join('');
   let act='';
   if(o.status==='cancelled'&&hasX('reverse'))act=`<button class="btn" style="color:var(--crit);border-color:var(--crit)" data-opurge="${o.id}">${svg(I.x,15)} Delete permanently</button>`;
   if(o.status==='placed'&&canRecvOrder(o))act=`<button class="btn" data-oship="${o.id}">Mark shipped</button><button class="btn primary" data-orecv="${o.id}">${svg(I.box,16)} Receive</button>`;
@@ -4955,6 +4959,7 @@ function openOrder(id){
   slideover(o.code,supplier(o.supplier_id).name+' → '+loc(o.location_id).code,sent+body,share+act);
   document.querySelectorAll('[data-osetloc]').forEach(b=>b.onclick=()=>openSetLocation(b.dataset.osetloc));
   {const bl=document.getElementById('o-setlocs');if(bl)bl.onclick=()=>poSetLocations(o);}
+  {const bb=document.getElementById('o-setbb');if(bb)bb.onclick=()=>poSetBestBefore(o);}
   const q=s=>document.querySelector(s);
   const bp=q(`[data-opdf="${o.id}"]`);if(bp)bp.onclick=()=>poPdf(o,'save');
   const bx=q(`[data-oxls="${o.id}"]`);if(bx)bx.onclick=()=>poExcel(o);
@@ -10377,6 +10382,25 @@ function poSetLocations(o){const lc=o.location_id;
       toast(rows.length+' location'+(rows.length===1?'':'s')+' saved');await refreshOps([lc]);openOrder(o.id);}});
   const cp=document.getElementById('psl-copy');if(cp)cp.onclick=()=>{const a=(document.querySelector(`[data-psla="${list[0].item_id}"]`)||{}).value||'',i=(document.querySelector(`[data-psli="${list[0].item_id}"]`)||{}).value||'';
     list.forEach(l=>{const x=document.querySelector(`[data-psla="${l.item_id}"]`),y=document.querySelector(`[data-psli="${l.item_id}"]`);if(x&&!x.value)x.value=a;if(y&&!y.value)y.value=i;});};
+}
+/* add best-before dates to stock already received on a PO that has none recorded */
+function poSetBestBefore(o){const lc=o.location_id;
+  const list=(o.lines||[]).filter(l=>!((S.batches&&S.batches[lc+'__'+l.item_id])||[]).some(b=>b.ref===o.code&&(+b.qty||0)>0)&&batchComp(lc,l.item_id).untracked>0);
+  if(!list.length)return toast('Every item on '+o.code+' has a best-before');
+  const dflt=l=>{const it=item(l.item_id);const rec=+(l.qty_received!=null?l.qty_received:l.qty)||0;return Math.max(0,Math.round(Math.min(rec||Infinity,batchComp(lc,l.item_id).untracked)));};
+  stackConfirm('Set best-before dates',o.code+' · '+loc(lc).name,`
+    <div class="hint" style="margin-bottom:8px">Enter the date on the pack for each item. <b>Packets</b> is how much of the stock (without a date) gets that date — it starts at what was received on this order, capped at what's on hand without a date. Fill the first date and use <b>Copy down</b> if they're all the same.</div>
+    <div style="max-height:52vh;overflow:auto"><table style="min-width:0;font-size:13px"><thead><tr><th>Item</th><th>Best before</th><th class="num">Packets</th></tr></thead><tbody>${list.map((l,ix)=>{const it=item(l.item_id);const sug=(l.supplier_use_by||[]).filter(Boolean).map(d=>String(d).slice(0,10));return `<tr><td><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}<div style="font-size:11px;color:var(--faint)">${batchComp(lc,l.item_id).untracked} pk on hand without a date${sug.length?' · supplier use-by '+sug.map(d=>fmtDate(d)).join(', '):''}</div></td><td><input type="date" data-psbb="${l.item_id}" min="${today()}" value="${sug.length===1?sug[0]:''}" style="width:150px">${ix===0&&list.length>1?' <button type="button" class="lnk" id="psb-copy" style="font-size:11.5px">Copy down</button>':''}</td><td class="num"><input type="number" min="1" step="1" data-psbq="${l.item_id}" value="${dflt(l)}" style="width:90px;text-align:right">${ppc(it)?`<div style="font-size:10.5px;color:var(--faint)">${ppc(it)} pk/box</div>`:''}</td></tr>`;}).join('')}</tbody></table></div>`,
+    {okLabel:'Save dates',cancelLabel:'Cancel',onOk:async()=>{let ok=0;const fails=[];
+      for(const l of list){const d=(document.querySelector(`[data-psbb="${l.item_id}"]`)||{}).value,q=Math.floor(+((document.querySelector(`[data-psbq="${l.item_id}"]`)||{}).value)||0);if(!d||q<=0)continue;
+        const cap=batchComp(lc,l.item_id).untracked;if(q>cap){fails.push(item(l.item_id).name+': only '+cap+' packets on hand without a date');continue;}
+        const{error}=await sb.rpc('batch_add',{p_loc:lc,p_item:l.item_id,p_qty:q,p_expiry:d,p_source:'po',p_ref:o.code});if(error)fails.push(item(l.item_id).name+': '+error.message);else ok++;}
+      if(!ok&&!fails.length)return toast('Nothing entered',true);
+      try{await loadBatches();}catch(e){}
+      if(ok)toast(ok+' best-before date'+(ok===1?'':'s')+' saved');
+      if(fails.length)setTimeout(()=>stackConfirm('Some dates weren’t saved',fails.length+' item(s)',`<ul style="margin:0 0 0 18px">${fails.map(f=>`<li>${esc(f)}</li>`).join('')}</ul>`,{okLabel:'OK',okOnly:true}),300);
+      openOrder(o.id);}});
+  const cp=document.getElementById('psb-copy');if(cp)cp.onclick=()=>{const d=(document.querySelector(`[data-psbb="${list[0].item_id}"]`)||{}).value||'';if(!d)return toast('Enter the first date',true);list.forEach(l=>{const x=document.querySelector(`[data-psbb="${l.item_id}"]`);if(x&&!x.value)x.value=d;});};
 }
 function porWireFind(o){
   const inp=document.getElementById('por-scan');if(!inp)return;
