@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.08-7';
+const APP_VERSION='2026.12.08-8';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -2184,12 +2184,44 @@ function expTileFilter(rows){const t=expTile;if(!t||t==='near')return rows;
   if(t==='value')return rows.slice().sort((a,b)=>b.qty*(b.it.unit_cost||0)-a.qty*(a.it.unit_cost||0));
   if(t==='risk')return rows.filter(r=>r.risk>0.5).sort((a,b)=>b.risk*(b.it.unit_cost||0)-a.risk*(a.it.unit_cost||0));
   return rows;}
+/* WRITE OFF expired / near-expiry stock straight from Near Expiry — raises the same
+   "Expired" request as Damage / Expiry (reserved, then approved by a National / Super Admin) */
+/* works wherever the near-expiry table is shown (Near Expiry, Stock Status → expiry) */
+const expWoUpd=()=>{const bar=document.getElementById('exp-wobar');if(!bar)return;const sh=window._expShown||[];const sel=[...document.querySelectorAll('[data-expsel]:checked')];bar.style.display=sel.length?'flex':'none';
+  const pk=sel.reduce((a,c)=>a+Math.round((sh[+c.dataset.expsel]||{}).qty||0),0);const n=document.getElementById('exp-wocount');if(n)n.innerHTML=`<b>${sel.length}</b> batch${sel.length===1?'':'es'} selected · ${pk} packets`;};
+document.addEventListener('change',e=>{const t=e.target;if(!t||!t.matches)return;
+  if(t.matches('[data-expselall]')){document.querySelectorAll('[data-expsel]').forEach(c=>c.checked=t.checked);expWoUpd();}
+  else if(t.matches('[data-expsel]'))expWoUpd();});
+document.addEventListener('click',e=>{const t=e.target;if(!t||!t.closest)return;const sh=window._expShown||[];
+  const wo=t.closest('[data-expwo]');if(wo){e.preventDefault();expWriteOff([sh[+wo.dataset.expwo]].filter(Boolean));return;}
+  if(t.closest('[data-expselnone]')){document.querySelectorAll('[data-expsel],[data-expselall]').forEach(c=>c.checked=false);expWoUpd();return;}
+  if(t.closest('#exp-wogo')){expWriteOff([...document.querySelectorAll('[data-expsel]:checked')].map(c=>sh[+c.dataset.expsel]).filter(Boolean));}});
+function expWriteOff(list){if(!list.length)return;const one=list.length===1;
+  const notExp=list.filter(r=>r.dte>=0);
+  stackConfirm(one?'Write off expired stock':'Write off '+list.length+' batches',one?(list[0].it.name+' · '+loc(list[0].loc).name):'Near expiry',`
+    <div style="max-height:46vh;overflow:auto"><table style="min-width:0;font-size:13px"><thead><tr><th>Item</th><th>Centre</th><th>Best before</th><th class="num" style="width:110px">Packets</th></tr></thead><tbody>${list.map((r,i)=>`<tr><td><span class="icode">${esc(r.it.sku||'')}</span>${esc(r.it.name)}</td><td>${esc(loc(r.loc).name)}</td><td style="color:${expColor(r.expiry)};font-weight:600;white-space:nowrap">${fmtDate(r.expiry)}${r.dte>=0?'<div style="font-size:11px;color:var(--warn)">not yet expired</div>':''}</td><td class="num"><input type="number" min="1" max="${Math.round(r.qty)}" step="1" value="${Math.round(r.qty)}" data-ewq="${i}" style="width:90px;text-align:right">${ppc(r.it)?`<div style="font-size:10.5px;color:var(--faint)">${boxDec(r.qty,r.it)} bx held</div>`:''}</td></tr>`).join('')}</tbody></table></div>
+    <div class="field" style="margin-top:10px"><label>Reason / details${notExp.length?' * <span style="font-weight:400;color:var(--warn)">(required — '+notExp.length+' not yet expired)</span>':' (optional)'}</label><input id="ew-note" placeholder="${notExp.length?'e.g. packs damaged / won’t sell before the date':'e.g. checked on the shelf — past best-before'}"></div>
+    <div class="banner info" style="margin:0">${svg(I.info,16)}<div>Each line becomes an <b>Expired</b> request: the stock is set aside straight away and written off when a National / Super Admin approves it (Damage / Expiry).</div></div>`,
+    {okLabel:one?'Write off':'Write off all',danger:true,onOk:async()=>{const note=((document.getElementById('ew-note')||{}).value||'').trim();
+      if(notExp.length&&!note)return toast('Explain why stock that hasn’t expired yet is being written off',true);
+      let ok=0;const fails=[];const locs=new Set();
+      for(let i=0;i<list.length;i++){const r=list[i];const q=Math.floor(+((document.querySelector(`[data-ewq="${i}"]`)||{}).value)||0);if(q<=0)continue;
+        if(q>Math.round(r.qty)){fails.push(r.it.name+': only '+Math.round(r.qty)+' with that best-before');continue;}
+        const reason='Best before '+fmtDate(r.expiry)+(r.dte>=0?' (not yet expired)':'')+(note?' — '+note:'')+' · from Near Expiry';
+        const{error}=await sb.rpc('request_adjustment',{p_loc:r.loc,p_item:r.it.id,p_qty:q,p_kind:'expire',p_reason:reason});
+        if(error)fails.push(r.it.name+': '+error.message);else{ok++;locs.add(r.loc);}}
+      if(ok)toast(`${ok} write-off request${ok===1?'':'s'} raised — stock set aside, waiting for approval in Damage / Expiry`);
+      if(fails.length)setTimeout(()=>stackConfirm('Some weren’t written off',fails.length+' line(s)',`<ul style="margin:0 0 0 18px">${fails.map(f=>`<li>${esc(f)}</li>`).join('')}</ul>`,{okLabel:'OK',okOnly:true}),300);
+      if(ok){await refreshOps([...locs]);try{loadAdjCount();}catch(e){}renderView();}}});
+}
 function expiryBodyHtml(allRows,cfg){
   const rows=allRows;const shown=expTileFilter(allRows);
   const totRiskVal=rows.reduce((s,r)=>s+r.risk*(r.it.unit_cost||0),0);
   const totVal=rows.reduce((s,r)=>s+r.qty*(r.it.unit_cost||0),0);
   const expired=rows.filter(r=>r.dte<0).length,soon=rows.filter(r=>r.dte>=0&&r.dte<=30).length;
-  const body=shown.map(r=>{const c=expColor(r.expiry);const willSell=Math.round(r.dailyADS*Math.max(0,r.dte));return `<tr>
+  window._expShown=shown;const canWo=r=>!HELPER&&(!scoped()||mine(r.loc));
+  const body=shown.map((r,ix)=>{const c=expColor(r.expiry);const willSell=Math.round(r.dailyADS*Math.max(0,r.dte));return `<tr>
+    <td style="width:28px">${canWo(r)?`<input type="checkbox" data-expsel="${ix}" title="Select to write off">`:''}</td>
     <td><div style="font-weight:600"><span class="icode">${esc(r.it.sku||'')}</span>${esc(r.it.name)}</div></td>
     <td>${esc(loc(r.loc).code)}</td>
     <td style="white-space:nowrap;color:${c};font-weight:600">${fmtDate(r.expiry)}</td>
@@ -2199,7 +2231,8 @@ function expiryBodyHtml(allRows,cfg){
     <td class="num tnum">${r.dailyADS>0?(r.dailyADS*30).toFixed(1):'0'}</td>
     <td class="num tnum">${r.dailyADS>0?willSell:'—'}</td>
     <td class="num tnum" style="font-weight:700;color:${r.risk>0.5?'var(--crit)':'var(--faint)'}">${r.risk>0.5?Math.round(r.risk):'—'}</td>
-    <td class="num tnum">${r.risk>0.5?money(r.risk*(r.it.unit_cost||0)):'—'}</td></tr>`;}).join('');
+    <td class="num tnum">${r.risk>0.5?money(r.risk*(r.it.unit_cost||0)):'—'}</td>
+    <td style="text-align:right;white-space:nowrap">${canWo(r)?`<button type="button" class="btn sm" data-expwo="${ix}" style="${r.dte<0?'color:var(--crit);border-color:var(--crit)':''}">Write off</button>`:''}</td></tr>`;}).join('');
   const T=(k,col,lbl,val,meta)=>`<button type="button" class="tile exp-tile${expTile===k?' on':''}" data-exptile="${k}" style="border-left:3px solid ${col}" title="${expTile===k?'Showing these — tap again to show all':'Tap to show only these'}"><div class="lbl">${lbl}</div><div class="val tnum" style="font-size:18px">${val}</div>${meta?`<div class="meta">${meta}</div>`:''}</button>`;
   const riskN=rows.filter(r=>r.risk>0.5).length;
   return `<div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr));margin:6px 0 14px">
@@ -2212,7 +2245,8 @@ function expiryBodyHtml(allRows,cfg){
     <div class="banner info">${svg(I.info,17)}<div><b>At-risk</b> = units that likely won't sell before their best-before date, based on each centre's sales rate (ADS). Sending soon-to-expire stock to a busier centre, or discounting, avoids the loss.</div></div>
     ${expTile&&expTile!=='near'?`<div class="exp-filt">${svg(I.search,14)} Showing <b>${esc(EXP_TILES[expTile])}</b> — ${shown.length} of ${rows.length} batch${rows.length===1?'':'es'} <button type="button" class="btn sm" data-exptile="">Show all</button></div>`:''}
     ${shown.length?'':`<div class="card empty" style="margin-bottom:10px"><div>No batches in “${esc(EXP_TILES[expTile]||'')}”.</div></div>`}
-    <div class="tablewrap" style="overflow-x:auto${shown.length?'':';display:none'}"><table style="min-width:960px;font-size:12.5px"><thead><tr><th>Item</th><th>Centre</th><th>Best before</th><th class="num">Days left</th><th class="num">Qty</th><th class="num">Value</th><th class="num">ADS/mo</th><th class="num">Will sell by exp.</th><th class="num">At-risk</th><th class="num">At-risk $</th></tr></thead><tbody>${body}</tbody></table></div>`;
+    <div class="tablewrap" style="overflow-x:auto${shown.length?'':';display:none'}"><table style="min-width:1040px;font-size:12.5px"><thead><tr><th><input type="checkbox" data-expselall title="Select all shown"></th><th>Item</th><th>Centre</th><th>Best before</th><th class="num">Days left</th><th class="num">Qty</th><th class="num">Value</th><th class="num">ADS/mo</th><th class="num">Will sell by exp.</th><th class="num">At-risk</th><th class="num">At-risk $</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
+    <div id="exp-wobar" class="no-print" style="display:none;position:sticky;bottom:10px;margin-top:10px;padding:10px 14px;border-radius:12px;background:var(--surface);border:1px solid var(--border-strong);box-shadow:0 6px 20px rgba(0,0,0,.12);align-items:center;gap:10px"><span id="exp-wocount"></span><div class="spacer" style="flex:1"></div><button type="button" class="btn sm" data-expselnone>Clear</button><button type="button" class="btn primary" id="exp-wogo" style="background:var(--crit);border-color:var(--crit)">Write off selected</button></div>`;
 }
 /* Standalone Near-Expiry view — open to ALL users, scoped to their own centre(s) */
 function nearExpiryCount(){const sset=new Set(visLocs());let n=0;for(const k in (S.batches||{})){if(!sset.has(k.split('__')[0]))continue;if(nonStock(item(k.split('__')[1])))continue;for(const b of (S.batches[k]||[])){if((+b.qty||0)>0&&daysToExp(b.expiry)<=30)n++;}}return n;}
