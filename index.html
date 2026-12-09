@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.09-7';
+const APP_VERSION='2026.12.09-8';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1593,6 +1593,23 @@ async function batchesSet(loc,item,rows){try{const rs=(rows||[]).filter(r=>r.qty
 const pname=id=>{const p=S.profiles.find(x=>x.id===id);return p?(p.full_name||p.email):'—';};
 function reservedAt(l,it){const tr=S.transfers.filter(t=>t.from_location===l&&(t.status==='requested'||t.status==='approved')).reduce((s,t)=>{const ln=(t.lines||[]).find(x=>x.item_id===it);return s+(ln?Math.max(0,ln.qty_requested-ln.qty_dispatched):0);},0);const adj=(S.adjReq||[]).filter(r=>r.location_id===l&&r.item_id===it&&r.status==='pending').reduce((s,r)=>s+(r.qty||0),0);return tr+adj;}
 const availAt=(l,it)=>onHand(l,it)-reservedAt(l,it);
+/* RESERVED — what is holding the stock: transfers being requested / packed, and pending write-offs */
+function reservedList(l,it){const out=[];
+  S.transfers.filter(t=>t.from_location===l&&(t.status==='requested'||t.status==='approved')).forEach(t=>{const q=(t.lines||[]).filter(x=>x.item_id===it).reduce((s,ln)=>s+Math.max(0,(+ln.qty_requested||0)-(+ln.qty_dispatched||0)),0);if(q>0)out.push({k:'tr',doc:t,qty:q});});
+  (S.adjReq||[]).filter(r=>r.location_id===l&&r.item_id===it&&r.status==='pending').forEach(r=>out.push({k:'wo',doc:r,qty:+r.qty||0}));
+  return out;}
+function rsvBtn(l,it,rs){return rs>0?`<button type="button" class="btn sm" data-rsv="${l}|${it}" title="See what this is reserved for" style="padding:1px 8px;color:var(--warn);border-color:var(--warn);font-weight:700">${rs}</button>`:'<span style="color:var(--faint)">—</span>';}
+function openReserved(l,id){const it=item(id);const L=reservedList(l,id);const P=n=>ppc(it)?`${n} pkts <span style="color:var(--faint)">(${boxDec(n,it)} bx)</span>`:`${n} pkts`;
+  const stl={requested:'Waiting for approval',approved:'Approved — to pack'};
+  stackConfirm('Reserved stock',`${it.name} · ${loc(l).name}`,L.length?`<div class="hint" style="margin-bottom:8px">This stock is set aside and can’t be sent anywhere else until these are finished or cancelled.</div>
+    <div class="tablewrap"><table style="min-width:0"><thead><tr><th>For</th><th>Status</th><th class="num">Reserved</th><th></th></tr></thead><tbody>${L.map(x=>x.k==='tr'
+      ?`<tr><td><b class="mono">${esc(x.doc.code)}</b><div class="oo-sub">Transfer to <b>${esc(loc(x.doc.to_location).name)}</b> · ${fmtDate(x.doc.created_at)} · ${esc(pname(x.doc.created_by))}</div></td><td>${esc(stl[x.doc.status]||x.doc.status)}${x.doc.picking_started_at?' · packing':''}</td><td class="num tnum">${P(x.qty)}</td><td><button class="btn sm" data-rsvopen="tr:${x.doc.id}">Open</button></td></tr>`
+      :`<tr><td><b class="mono">${esc(x.doc.code||'')}</b><div class="oo-sub">${esc(lkind(x.doc.kind).l)} write-off · ${fmtDate(x.doc.requested_at)} · ${esc(pname(x.doc.requested_by))}</div></td><td>Waiting for approval</td><td class="num tnum">${P(x.qty)}</td><td><button class="btn sm" data-rsvopen="wo:${x.doc.id}">Open</button></td></tr>`).join('')}</tbody></table></div>`
+    :`<div>Nothing in the app is holding this stock now. If a reserved figure still shows, refresh the page — it may have just been sent or cancelled.</div>`,{okLabel:'Close',okOnly:true});
+  document.querySelectorAll('[data-rsvopen]').forEach(b=>b.onclick=()=>{const[k,did]=b.dataset.rsvopen.split(':');const sc=b.closest('.sc-modal');const x=sc&&sc.querySelector('#sc-x');if(x)x.click();
+    if(k==='tr'){closeOverlay();openTransfer(did);}else{closeOverlay();saTab='writeoff';go('stockadj');}});}
+document.addEventListener('click',e=>{const b=e.target&&e.target.closest&&e.target.closest('[data-rsv]');if(!b)return;e.preventDefault();e.stopPropagation();const[l,i]=b.dataset.rsv.split('|');openReserved(l,i);},true);
+
 /* demand-based recommendation: hold 2 months + cover the gap until next receipt (~20th next month) */
 /* shared stock (migration 86): locations that sell from another location's stock */
 const poolFeeders=m=>S.locations.filter(l=>l.stock_from_loc===m);
@@ -3521,6 +3538,8 @@ async function vStockAdj(v){
   const body=document.getElementById('sa-body');if(!body)return;
   if(error){body.innerHTML=`<div class="banner warn">${svg(I.alert,17)}<div>${/stock_adjustments|does not exist|schema cache/i.test(error.message||'')?'Run <b>101_stock_adjustments.sql</b> in Supabase first.':esc(error.message)}</div></div>`;return;}
   saRows=data||[];if(saTab==='pending'&&saCanApprove()){S.adjPending=saRows.length;renderNav();}
+  {const gk=a=>a.group_code||a.code||a.id;const latest={};saRows.forEach(a=>{const k=gk(a);if(!latest[k]||a.requested_at>latest[k])latest[k]=a.requested_at;});
+    saRows.sort((x,y)=>String(latest[gk(y)]).localeCompare(String(latest[gk(x)]))||String(gk(x)).localeCompare(String(gk(y)))||String(x.code||'').localeCompare(String(y.code||'')));}
   if(!saRows.length){body.innerHTML=`<div class="card empty">${svg(I.check,30)}<div>${saTab==='pending'?'Nothing waiting for approval.':'No stock adjustments yet.'}</div></div>`;return;}
   body.innerHTML=`<div class="tablewrap"><table><thead><tr><th>Adjustment</th><th>Type</th><th>Item(s)</th><th class="num">Quantity</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody>${saRows.map(a=>{
     const f=item(a.from_item),t=item(a.to_item),it=item(a.item_id);
@@ -3529,10 +3548,16 @@ async function vStockAdj(v){
     const what=a.kind==='move'?`<div><span class="icode">${esc(f.sku||'')}</span>${esc(f.name)}</div>${nowL(a.from_item)}<div style="color:var(--muted);font-size:12px">→ <span class="icode">${esc(t.sku||'')}</span>${esc(t.name)}</div>${putL}`:`<span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}${nowL(a.item_id)}${a.best_before?`<div style="font-size:11.5px;color:var(--muted)">BB ${fmtDate(a.best_before)}</div>`:''}${putL}`;
     const qty=a.kind==='move'?`<span style="color:var(--crit)">−${saQty(a.qty_from,f)}</span><div style="color:var(--good)">+${saQty(a.qty_to,t)}</div>${+a.ratio!==1?`<div style="font-size:11px;color:var(--faint)">1 : ${+a.ratio}</div>`:''}`:`<span style="color:${a.delta<0?'var(--crit)':'var(--good)'};font-weight:700">${a.delta>0?'+':''}${saQty(a.delta,it)}</span>`;
     const canEd=a.status==='pending'&&!HELPER&&(saCanApprove()||(ME&&a.requested_by===ME.id));
-    const acts=(canEd?`<button class="btn sm" data-saed="${a.id}">${svg(I.edit||I.settings,13)} Edit</button> `:'')+(a.status==='pending'?(saCanApprove()&&!notMineToApprove(a.requested_by)?`<button class="btn sm primary" data-saok="${a.id}">Approve</button> <button class="btn sm" data-sano="${a.id}" style="color:var(--crit);border-color:var(--crit)">Reject</button>`:((ME&&a.requested_by===ME.id)||ROLE==='admin'?`<button class="btn sm" data-sacx="${a.id}">Cancel</button>`:'')):'');
-    return `<tr><td style="white-space:nowrap"><b class="mono">${esc(a.code||'')}</b><div class="oo-sub">${esc(loc(a.location_id).name)}</div><div class="oo-sub">${fmtDT(a.requested_at)} · ${esc(pname(a.requested_by))}</div></td><td>${esc(SA_KIND[a.kind]||a.kind)}</td><td style="font-size:13px">${what}</td><td class="num tnum" style="white-space:nowrap">${qty}</td><td style="font-size:12.5px;max-width:220px">${esc(a.reason)}${a.note?`<div class="oo-sub">${esc(a.note)}</div>`:''}</td><td>${saPill(a.status)}${a.decided_by&&a.status!=='pending'?`<div class="oo-sub">${esc(pname(a.decided_by))} · ${fmtDate(a.decided_at)}</div>`:''}${a.decision_note?`<div class="oo-sub">${esc(a.decision_note)}</div>`:''}</td><td style="white-space:nowrap;text-align:right">${acts}</td></tr>`;}).join('')}</tbody></table></div>`;
+    const gp=a.group_code?saRows.filter(x=>x.group_code===a.group_code&&x.status==='pending'):[];const gFirst=gp.length>1&&gp[0].id===a.id;
+    const acts=(canEd?`<button class="btn sm" data-saed="${a.id}">${svg(I.edit||I.settings,13)} Edit</button> <button class="btn sm" data-saadd="${a.id}" title="Add another item to this request">${svg(I.plus,13)} Add item</button> `:'')+(gFirst&&saCanApprove()&&!gp.some(x=>notMineToApprove(x.requested_by))?`<button class="btn sm primary" data-saokall="${a.group_code}" title="Approve every item in ${esc(a.group_code)}">Approve all ${gp.length}</button> `:'')+(a.status==='pending'?(saCanApprove()&&!notMineToApprove(a.requested_by)?`<button class="btn sm primary" data-saok="${a.id}">Approve</button> <button class="btn sm" data-sano="${a.id}" style="color:var(--crit);border-color:var(--crit)">Reject</button>`:((ME&&a.requested_by===ME.id)||ROLE==='admin'?`<button class="btn sm" data-sacx="${a.id}">Cancel</button>`:'')):'');
+    return `<tr><td style="white-space:nowrap${a.group_code?';border-left:3px solid var(--accent)':''}"><b class="mono">${esc(a.code||'')}</b>${a.group_code?`<div class="oo-sub" style="color:var(--accent-ink,var(--accent));font-weight:600">Request ${esc(a.group_code)} · ${saRows.filter(x=>x.group_code===a.group_code).length} items</div>`:''}<div class="oo-sub">${esc(loc(a.location_id).name)}</div><div class="oo-sub">${fmtDT(a.requested_at)} · ${esc(pname(a.requested_by))}</div></td><td>${esc(SA_KIND[a.kind]||a.kind)}</td><td style="font-size:13px">${what}</td><td class="num tnum" style="white-space:nowrap">${qty}</td><td style="font-size:12.5px;max-width:220px">${esc(a.reason)}${a.note?`<div class="oo-sub">${esc(a.note)}</div>`:''}</td><td>${saPill(a.status)}${a.decided_by&&a.status!=='pending'?`<div class="oo-sub">${esc(pname(a.decided_by))} · ${fmtDate(a.decided_at)}</div>`:''}${a.decision_note?`<div class="oo-sub">${esc(a.decision_note)}</div>`:''}</td><td style="white-space:nowrap;text-align:right">${acts}</td></tr>`;}).join('')}</tbody></table></div>`;
   const after=async(msg,locs)=>{toast(msg);await refreshOps(locs||[]);try{await loadBatches();}catch(e){}try{if(typeof loadBins==='function')await loadBins();}catch(e){}loadAdjCount();vStockAdj(v);};
   body.querySelectorAll('[data-saed]').forEach(b=>b.onclick=()=>saEdit(saRows.find(x=>x.id===b.dataset.saed),()=>after('Adjustment updated',[])));
+  body.querySelectorAll('[data-saadd]').forEach(b=>b.onclick=()=>saAddLine(saRows.find(x=>x.id===b.dataset.saadd),()=>after('Item added',[])));
+  body.querySelectorAll('[data-saokall]').forEach(b=>b.onclick=()=>{const g=b.dataset.saokall;const list=saRows.filter(x=>x.group_code===g&&x.status==='pending');
+    stackConfirm('Approve all of '+g,list.length+' items · '+loc(list[0].location_id).name,`<div>Stock will change at <b>${esc(loc(list[0].location_id).name)}</b> for every item in this request, in the app and in Square.</div><div class="field" style="margin:10px 0 0"><label>Note (optional)</label><input id="sa-dn"></div>`,
+      {okLabel:'Approve all & apply',onOk:()=>{const n=(document.getElementById('sa-dn')||{}).value||'';(async()=>{const bad=[];for(const a of list){const{error}=await sb.rpc('decide_stock_adjustment',{p_id:a.id,p_approve:true,p_note:n});if(error)bad.push(a.code+': '+error.message);}
+        if(bad.length)toast(bad[0],true);await after((list.length-bad.length)+' of '+list.length+' applied',[list[0].location_id]);})();}});});
   body.querySelectorAll('[data-saok]').forEach(b=>b.onclick=()=>{const a=saRows.find(x=>x.id===b.dataset.saok);
     stackConfirm('Approve '+a.code,SA_KIND[a.kind]+' · '+loc(a.location_id).name,`<div>Stock will change at <b>${esc(loc(a.location_id).name)}</b> in the app and in Square.</div><div class="field" style="margin:10px 0 0"><label>Note (optional)</label><input id="sa-dn"></div>`,
       {okLabel:'Approve & apply',onOk:()=>{const n=(document.getElementById('sa-dn')||{}).value||'';(async()=>{const{error}=await sb.rpc('decide_stock_adjustment',{p_id:a.id,p_approve:true,p_note:n});if(error)return toast(error.message,true);await after(a.code+' applied',[a.location_id]);})();}});});
@@ -3548,6 +3573,33 @@ function adjNowHtml(L,id){if(!id)return '';const it=item(id);if(!it||!it.id)retu
   const locs=bins.length?bins.map(b=>`${esc(b.area||'—')}${b.aisle?' · '+esc(b.aisle):''} <span style="color:var(--faint)">(${ppc(it)?boxDec(+b.qty,it)+' bx':b.qty})</span>`).join(', '):(sv.area||sv.aisle?esc((sv.area||'—')+(sv.aisle?' · '+sv.aisle:'')):'<span style="color:var(--warn)">no location recorded</span>');
   const bc=batchComp(L,id);const bbs=bc.batches.length?bc.batches.map(b=>`${fmtDate(b.expiry)} <span style="color:var(--faint)">(${ppc(it)?boxDec(b.qty,it)+' bx':Math.round(b.qty)})</span>`).join(', '):'<span style="color:var(--faint)">no best-before recorded</span>';
   return `${svg(I.location,11)} ${locs} &nbsp;·&nbsp; BB ${bbs} &nbsp;·&nbsp; on hand ${ppc(it)?boxDec(onHand(L,id),it)+' bx':onHand(L,id)}`;}
+
+/* add another item to an adjustment that is waiting for approval (migration 127) — same centre, type, reason and note */
+function saAddLine(a,done){if(!a)return;const L=a.location_id;const io=saItemOpts();const mv=a.kind==='move';
+  const st='width:100%;padding:7px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink)';
+  stackConfirm('Add an item to '+(a.group_code||a.code),(SA_KIND[a.kind]||a.kind)+' · '+loc(L).name+' · reason: '+a.reason,`
+    <datalist id="saa-areas">${savedAreas(L).map(x=>`<option value="${esc(x)}">`).join('')}</datalist><datalist id="saa-aisles">${savedAisles(L).map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
+    ${mv?`<div class="field"><label>From code (taken off)</label><select id="saa-from" style="${st}"><option value="">Select item…</option>${io}</select></div>
+      <div class="grid2"><div class="field"><label>Quantity (packets of FROM)</label><input type="number" id="saa-qf" min="1" step="1" style="${st}"></div>
+        <div class="field"><label>1 FROM = ? TO</label><input type="number" id="saa-ratio" min="0.0001" step="any" value="1" style="${st}"></div></div>
+      <div class="field"><label>To code (put on)</label><select id="saa-to" style="${st}"><option value="">Select item…</option>${io}</select></div>`
+     :`<div class="field"><label>Item</label><select id="saa-item" style="${st}"><option value="">Select item…</option>${io}</select></div>
+      <div class="field"><label>Quantity (packets)</label><div style="display:flex;gap:6px">${a.kind==='correction'?`<select id="saa-sign" style="${st};width:auto"><option value="1">+</option><option value="-1">−</option></select>`:''}<input type="number" id="saa-d" min="1" step="1" style="${st}"></div></div>`}
+    <div id="saa-plus" class="grid2"><div class="field"><label>${mv?'New best-before for the new code (blank = carry over)':'Best-before (if adding)'}</label><input type="date" id="saa-bb" min="${today()}" style="${st}"></div>
+      <div class="field"><label>Put away at (area · aisle)</label><div style="display:flex;gap:6px"><input list="saa-areas" id="saa-area" placeholder="store area" style="${st}"><input list="saa-aisles" id="saa-aisle" placeholder="aisle" style="${st};width:110px"></div></div></div>
+    <div id="saa-info" class="hint"></div>`,
+    {okLabel:'Add to this request',cancelLabel:'Cancel',onOk:()=>{const g=id=>(document.getElementById(id)||{}).value;
+      const args={p_of:a.id,p_from:null,p_to:null,p_qty_from:null,p_ratio:null,p_item:null,p_delta:null,p_best_before:g('saa-bb')||null,p_area:(g('saa-area')||'').trim()||null,p_aisle:(g('saa-aisle')||'').trim()||null};
+      if(mv){args.p_from=g('saa-from');args.p_to=g('saa-to');args.p_qty_from=Math.round(+g('saa-qf')||0);args.p_ratio=+g('saa-ratio')||0;if(!args.p_from||!args.p_to||!args.p_qty_from){toast('Choose both codes and the quantity',true);return false;}}
+      else{args.p_item=g('saa-item');args.p_delta=Math.round(+g('saa-d')||0)*(a.kind==='correction'?(+g('saa-sign')||1):1);if(!args.p_item||!args.p_delta){toast('Choose the item and quantity',true);return false;}if(args.p_delta<0){args.p_best_before=null;args.p_area=null;args.p_aisle=null;}}
+      (async()=>{const{data,error}=await sb.rpc('add_stock_adjustment_line',args);
+        if(error)return toast(/add_stock_adjustment_line|schema cache/i.test(error.message||'')?'Run 127_adjustment_add_items.sql in Supabase first':error.message,true);
+        toast((data&&data.code?data.code+' ':'')+'added to '+(data&&data.group_code||a.code));if(done)done();})();}});
+  const info=()=>{const el=document.getElementById('saa-info');if(!el)return;const g=id=>(document.getElementById(id)||{}).value;
+    if(mv){const f=item(g('saa-from')),t=item(g('saa-to'));el.innerHTML=(f.id?`<div><b>${esc(f.name)}</b> now: ${adjNowHtml(L,f.id)}</div>`:'')+(t.id?`<div><b>${esc(t.name)}</b> now: ${adjNowHtml(L,t.id)}</div>`:'');}
+    else{const it=item(g('saa-item'));const d=Math.round(+g('saa-d')||0)*(a.kind==='correction'?(+g('saa-sign')||1):1);const pl=document.getElementById('saa-plus');if(pl)pl.style.display=d<0?'none':'';el.innerHTML=it.id?`<div>Now: ${adjNowHtml(L,it.id)}</div>${d?`<div>On hand after: <b>${onHand(L,it.id)+d}</b></div>`:''}`:'';}};
+  ['saa-from','saa-to','saa-item','saa-d','saa-sign'].forEach(id=>{const e=document.getElementById(id);if(e){e.addEventListener('input',info);e.addEventListener('change',info);}});info();
+}
 /* edit a pending adjustment (migration 122) */
 function saEdit(a,done){if(!a)return;const L=a.location_id;const io=saItemOpts();const mv=a.kind==='move';
   const st='width:100%;padding:7px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink)';
@@ -3565,7 +3617,8 @@ function saEdit(a,done){if(!a)return;const L=a.location_id;const io=saItemOpts()
       <div class="field"><label>Put away at (area · aisle)</label><div style="display:flex;gap:6px"><input list="sae-areas" id="sae-area" value="${esc(a.to_area||'')}" placeholder="store area" style="${st}"><input list="sae-aisles" id="sae-aisle" value="${esc(a.to_aisle||'')}" placeholder="aisle" style="${st};width:110px"></div></div></div>
     <div class="field"><label>Reason</label><select id="sae-reason" style="${st}">${rOpts}</select></div>
     <div class="field"><label>Note</label><input id="sae-note" value="${esc(a.note||'')}" style="${st}"></div>
-    <div id="sae-info" class="hint"></div>`,
+    <div id="sae-info" class="hint"></div>
+    <div style="margin-top:8px"><button type="button" class="btn sm" id="sae-addmore">${svg(I.plus,13)} Add another item to this request</button></div>`,
     {okLabel:'Save changes',cancelLabel:'Cancel',onOk:async()=>{const g=id=>(document.getElementById(id)||{}).value;
       const args={p_id:a.id,p_from:null,p_to:null,p_qty_from:null,p_ratio:null,p_item:null,p_delta:null,p_best_before:g('sae-bb')||null,p_reason:g('sae-reason')||a.reason,p_note:(g('sae-note')||'').trim()||null,p_area:(g('sae-area')||'').trim()||null,p_aisle:(g('sae-aisle')||'').trim()||null};
       if(mv){args.p_from=g('sae-from');args.p_to=g('sae-to');args.p_qty_from=Math.round(+g('sae-qf')||0);args.p_ratio=+g('sae-ratio')||0;}
@@ -3573,6 +3626,7 @@ function saEdit(a,done){if(!a)return;const L=a.location_id;const io=saItemOpts()
       const{error}=await sb.rpc('edit_stock_adjustment',args);
       if(error)return toast(/edit_stock_adjustment|schema cache/i.test(error.message||'')?'Run 122_edit_stock_adjustment.sql in Supabase first':error.message,true);
       if(done)done();}});
+  {const am=document.getElementById('sae-addmore');if(am)am.onclick=()=>{const sc=am.closest('.sc-modal');const x=sc&&sc.querySelector('#sc-x');if(x)x.click();saAddLine(a,done);};}
   const set=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v||'';};
   if(mv){set('sae-from',a.from_item);set('sae-to',a.to_item);}else set('sae-item',a.item_id);
   const info=()=>{const el=document.getElementById('sae-info');if(!el)return;const g=id=>(document.getElementById(id)||{}).value;
@@ -3662,6 +3716,7 @@ function openStockAdj(kind,pre){
       const{data,error}=await sb.rpc('request_stock_adjustment',args);
       if(error)fails.push((item(K==='move'?r.from:r.item).name||'?')+': '+error.message);else{done.push(data.code);if(data.applied)applied=true;}}
     b.disabled=false;
+    if(done.length>1&&!applied){try{await sb.rpc('group_stock_adjustments',{p_codes:done});}catch(e){}}
     if(fails.length&&!done.length)return toast(/request_stock_adjustment/.test(fails[0])?'Run 121_adjustment_location_best_before.sql in Supabase first':fails[0],true);
     closeOverlay();
     if(fails.length)stackConfirm('Some adjustments weren’t made',fails.length+' of '+(fails.length+done.length),`<ul style="margin:0 0 0 18px">${fails.map(f=>`<li>${esc(f)}</li>`).join('')}</ul>`,{okLabel:'OK',okOnly:true});
@@ -7359,7 +7414,7 @@ async function renderItemHistory(itemId){
 function openItem(id){
   const it=S.items.find(x=>x.id===id)||(S.allItems||[]).find(x=>x.id===id);if(!it)return;if(ihItem!==id)ihLoc='';ihItem=id;ihKind='all';
   if(!S.batches&&!openItem._bb){openItem._bb=1;loadBatches().then(()=>{openItem._bb=0;if(ihItem===id&&document.getElementById('ih-list'))openItem(id);}).catch(()=>{openItem._bb=0;});}
-  const rows=S.locations.filter(l=>visLocs().includes(l.id)).map(l=>{const oh=onHand(l.id,id),rs=reservedAt(l.id,id);const bl=binLabel(l.id,id);const seq=(isHub(l.id)&&binsFor(l.id,id).length)?binSeqHtml(l.id,id):'';return `<tr class="clickable" data-ihloc="${l.id}" title="Show ${esc(l.name)}’s history"><td>${esc(l.name)}</td><td style="font-size:12px;white-space:nowrap">${l.is_hub?'<span style="color:var(--muted)">Warehouse</span>':sellsAt(it,l.id)?'<span style="color:var(--good);font-weight:600">✓ On sale</span>':'<span style="color:var(--faint)">Not switched on</span>'}</td><td style="font-size:12px;color:${(seq||bl)?'var(--muted)':'var(--faint)'}">${seq||(bl?esc(bl):'—')}</td><td style="font-size:12px">${S.batches?bbCellHtml(l.id,id):'…'}</td><td class="num tnum">${oh}</td><td class="num tnum" style="color:${rs>0?'var(--warn)':'var(--faint)'}">${rs>0?rs:'—'}</td><td class="num tnum">${money(oh*it.unit_cost)}</td></tr>`;}).join('');
+  const rows=S.locations.filter(l=>visLocs().includes(l.id)).map(l=>{const oh=onHand(l.id,id),rs=reservedAt(l.id,id);const bl=binLabel(l.id,id);const seq=(isHub(l.id)&&binsFor(l.id,id).length)?binSeqHtml(l.id,id):'';return `<tr class="clickable" data-ihloc="${l.id}" title="Show ${esc(l.name)}’s history"><td>${esc(l.name)}</td><td style="font-size:12px;white-space:nowrap">${l.is_hub?'<span style="color:var(--muted)">Warehouse</span>':sellsAt(it,l.id)?'<span style="color:var(--good);font-weight:600">✓ On sale</span>':'<span style="color:var(--faint)">Not switched on</span>'}</td><td style="font-size:12px;color:${(seq||bl)?'var(--muted)':'var(--faint)'}">${seq||(bl?esc(bl):'—')}</td><td style="font-size:12px">${S.batches?bbCellHtml(l.id,id):'…'}</td><td class="num tnum">${oh}</td><td class="num tnum">${rsvBtn(l.id,id,rs)}</td><td class="num tnum">${money(oh*it.unit_cost)}</td></tr>`;}).join('');
   const kinds=['all','sale','return','sq_added','sq_removed','sq_waste','sq_reserved','sq_released','sq_transfer','sq_count','pooled_sale','pooled_restock','code_move_out','code_move_in','transfer_in','transfer_out','transit_loss','purchase','stocktake','stocktake_var','stocktake_amend','damage','expire','write_off','found','correction','reversal','opening'];
   const preq=(S.adjReq||[]).filter(r=>r.item_id===id&&r.status==='pending'&&(!scoped()||mine(r.location_id)));
   const isApprover=['national_admin','super_admin'].includes(ROLE);
