@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.09-3';
+const APP_VERSION='2026.12.09-4';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1907,16 +1907,21 @@ function navSetArea(a,open){NAVUI.area=a==='sales'?'sales':'stock';try{localStor
   if(open){const cur=NAV.find(x=>x.id===route);if(navAreaOf(cur)===NAVUI.area&&route!=='dashboard'){renderNav();return;}
     const first=NAVUI.area==='sales'?(navSalesItems()[0]||{}).id:'dashboard';if(first)go(first);else renderNav();}else renderNav();}
 function navAreaSwitch(){if(HELPER||!navSalesItems().length)return '';const b=navSalesItems().reduce((t,n)=>t+navBadge(n),0);
-  return `<div class="nav-area-lbl">Switch area</div><div class="nav-area" role="tablist" aria-label="Area"><button type="button" role="tab" data-navarea="stock" class="${NAVUI.area==='stock'?'on':''}" aria-selected="${NAVUI.area==='stock'}">${svg(I.box,14)}<span>Stock control</span></button><button type="button" role="tab" data-navarea="sales" class="${NAVUI.area==='sales'?'on':''}" aria-selected="${NAVUI.area==='sales'}">${svg(I.trend,14)}<span>Shayona Sales</span>${b&&NAVUI.area!=='sales'?`<i class="na-dot">${b}</i>`:''}</button></div>`;}
-(function(){const st=document.createElement('style');st.textContent=`.nav-area-lbl{margin:4px 14px 5px;font-size:10.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#fbbf24}
-  .nav-area{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 12px 10px;padding:5px;border-radius:12px;background:rgba(0,0,0,.28);border:1.5px solid rgba(255,255,255,.28);box-shadow:0 2px 10px rgba(0,0,0,.25)}
-  .nav-area button{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;border:1.5px solid rgba(255,255,255,.22);border-radius:9px;padding:9px 6px;background:rgba(255,255,255,.08);color:#f1f5fb;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;position:relative;white-space:nowrap}
-  .nav-area button span{overflow:hidden;text-overflow:ellipsis}
-  .nav-area button:not(.on):hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.4)}
-  .nav-area button[data-navarea="stock"].on{background:#14b8a6;border-color:#5eead4;color:#04241f;box-shadow:0 0 0 2px rgba(94,234,212,.35)}
-  .nav-area button[data-navarea="sales"].on{background:#f59e0b;border-color:#fcd34d;color:#2a1700;box-shadow:0 0 0 2px rgba(252,211,77,.35)}
-  .nav-area .na-dot{position:absolute;top:-7px;right:-5px;font-style:normal;background:var(--crit,#ef4444);color:#fff;border-radius:9px;font-size:10px;font-weight:800;padding:0 5px;line-height:16px;border:1.5px solid #10223a}
-  .app.rail .nav-area-lbl{display:none}.app.rail .nav-area{grid-template-columns:1fr;margin:2px 6px 8px}.app.rail .nav-area span{display:none}`;document.head.appendChild(st);})();
+  const btn=(a,ic,t,sub,badge)=>{const on=NAVUI.area===a;return `<button type="button" role="tab" data-navarea="${a}" class="${on?'on':''}" aria-selected="${on}" title="${esc(t)} — ${esc(sub)}"><span class="na-ic">${svg(ic,17)}</span><span class="na-tx"><b>${esc(t)}</b><small>${esc(sub)}</small></span>${on?'<span class="na-on">Open</span>':(badge?`<i class="na-dot">${badge}</i>`:'')}</button>`;};
+  return `<div class="nav-area-lbl">Switch area</div><div class="nav-area" role="tablist" aria-label="Area">${btn('stock',I.box,'Stock control','Transfers, stock, orders',0)}${btn('sales',I.trend,'Shayona Sales','Sales, online orders, cash',b)}</div>`;}
+(function(){const st=document.createElement('style');st.textContent=`.nav-area-lbl{margin:4px 14px 6px;font-size:10.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#fbbf24}
+  .nav-area{display:flex;flex-direction:column;gap:6px;margin:0 12px 12px}
+  .nav-area button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1.5px solid rgba(255,255,255,.25);border-radius:11px;padding:8px 10px;background:rgba(255,255,255,.06);color:#e7eef8;font:inherit;cursor:pointer;position:relative}
+  .nav-area button:not(.on):hover{background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.45)}
+  .nav-area .na-ic{flex:none;width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.1)}
+  .nav-area .na-tx{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.2}
+  .nav-area .na-tx b{font-size:14px;font-weight:800}.nav-area .na-tx small{font-size:11px;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .nav-area .na-on{flex:none;font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 7px;border-radius:20px;background:rgba(0,0,0,.22)}
+  .nav-area button[data-navarea="stock"].on{background:#14b8a6;border-color:#99f6e4;color:#03221d}
+  .nav-area button[data-navarea="sales"].on{background:#f59e0b;border-color:#fde68a;color:#2a1700}
+  .nav-area button.on .na-ic{background:rgba(255,255,255,.35)}
+  .nav-area .na-dot{flex:none;font-style:normal;background:var(--crit,#ef4444);color:#fff;border-radius:10px;font-size:11px;font-weight:800;padding:1px 7px;line-height:16px}
+  .app.rail .nav-area-lbl,.app.rail .nav-area .na-tx,.app.rail .nav-area .na-on,.app.rail .nav-area .na-dot{display:none}.app.rail .nav-area{margin:2px 6px 8px}.app.rail .nav-area button{justify-content:center;padding:6px}`;document.head.appendChild(st);})();
 function navItem(id){const n=NAV.find(x=>x.id===id);return n&&navVisible(n)?n:null;}
 function navBadge(n){try{return n&&n.badge?(+n.badge()||0):0;}catch(e){return 0;}}
 function navFavs(){return NAVUI.fav.map(navItem).filter(Boolean);}
