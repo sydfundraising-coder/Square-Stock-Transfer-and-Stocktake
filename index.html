@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.09-1';
+const APP_VERSION='2026.12.09-2';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -933,7 +933,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[da
   .st-cmw{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--muted);margin-right:4px}
   .st-cmw select{padding:6px 10px;font-weight:600}
   .st-scope{font-size:11.5px;color:var(--muted);margin-top:2px}
-  .sa-kinds{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}@media (max-width:700px){.sa-kinds{grid-template-columns:1fr}}
+  .sa-kinds{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:12px}@media (max-width:700px){.sa-kinds{grid-template-columns:1fr}}
   .sa-k{display:flex;flex-direction:column;gap:2px;text-align:left;padding:11px 13px;border:1.5px solid var(--border-strong);border-radius:12px;background:var(--surface);color:var(--ink);cursor:pointer}
   .sa-k small{font-size:12px;color:var(--muted)}.sa-k.on{border-color:var(--accent);background:var(--accent-soft)}
   .exp-tile{text-align:left;cursor:pointer;font:inherit;color:inherit;width:100%}.exp-tile:hover{border-color:var(--accent);box-shadow:var(--shadow-lg)}.exp-tile.on{outline:2px solid var(--accent);outline-offset:1px;background:var(--accent-soft)}
@@ -1822,6 +1822,7 @@ async function startApp(){
   if(!HELPER){ loadOnlineCount(); setInterval(loadOnlineCount,300000); tfExclLoad(); loadAdjCount(); setInterval(loadAdjCount,300000); }
   if(natX('sync.run')){ loadSqStatus(); setInterval(loadSqStatus,180000); if(!HELPER){ loadStDateFlags(); setInterval(loadStDateFlags,300000); } }
   if(scoped()&&!MYLOCS.length){ toast('No centre set on your profile yet — ask a Super Admin.',true); }
+  setTimeout(()=>{try{tourStart(false);}catch(e){}},900);
 }
 function renderRoleChip(prof){
   const n=document.getElementById('udName');if(n)n.textContent=prof.full_name||(prof.email||'').split('@')[0];
@@ -1844,29 +1845,29 @@ function renderRoleChip(prof){
   let n=0,t=null,w=0;const tick=()=>{w=Math.min(90,w+(90-w)*0.15);bar.style.width=w+'%';};
   const start=()=>{if(n++===0){clearInterval(t);w=8;bar.classList.add('on');bar.style.width=w+'%';t=setInterval(tick,250);}};
   const end=()=>{if(--n<=0){n=0;clearInterval(t);bar.style.width='100%';setTimeout(()=>{if(n===0){bar.classList.remove('on');setTimeout(()=>{if(n===0)bar.style.width='0';},300);}},180);}};
-  const of=window.fetch.bind(window);window.fetch=function(...a){start();return of(...a).finally(end);};
+  const of=window.fetch.bind(window);window.fetch=function(...a){start();return of(...a).finally(()=>{window.__dataVer=(window.__dataVer||0)+1;end();});};
 })();
 /* ---------- nav ---------- */
 const NAV=[
   {id:'dashboard',label:'Home',icon:I.home,group:'Overview',kw:'dashboard start main'},
   {id:'reports',label:'Reports',icon:I.chart,group:'Overview',need:'audit.view'},
   {id:'stockstatus',label:'Stock Status',icon:I.box,group:'Overview'},
-  {id:'perf',label:'Sales & Performance',icon:I.trend,group:'Overview'},
+  {id:'perf',label:'Sales & Performance',icon:I.trend,group:'Sales reports',area:'sales',kw:'square revenue diwali insights'},
   {id:'transfers',label:'Transfers',icon:I.transfer,group:'Stock Movement',badge:()=>myActionCount()},
   {id:'orders',label:'Purchase Orders',short:'POs',kw:'po supplier buy',icon:I.order,group:'Stock Movement',badge:()=>incomingCount()+poAwaitingCount(),show:()=>canPO()},
   {id:'receipts',label:'Goods Receipts',kw:'receive delivery supplier',icon:I.inbox,group:'Stock Movement'},
   {id:'freight',label:'Freight',icon:I.truck,group:'Stock Movement'},
   {id:'warehouse',label:'Warehouse Allocation',icon:I.warehouse,group:'Stock Movement'},
   {id:'stocktake',label:'Stock Take',short:'Stock Take',kw:'count spot check helpers',icon:I.stocktake,group:'Inventory',badge:()=>S.stocktakes.filter(s=>(!scoped()||mine(s.location_id))&&s.status==='open').length+((S.stFlags||[]).length)+(S.helperReqN||0)},
-  {id:'stockadj',label:'Stock Adjustments',kw:'adjust move code found correction repack',icon:I.sync,group:'Inventory',badge:()=>saCanApprove()?(S.adjPending||0):0},
-  {id:'adjustments',label:'Damage / Expiry',kw:'write off expired broken',icon:I.damage,group:'Inventory',badge:()=>adjPendingCount()},
+  {id:'stockadj',label:'Stock Adjustments',kw:'adjust move code found correction repack damage damaged expiry expired write off broken',icon:I.sync,group:'Inventory',badge:()=>(saCanApprove()?(S.adjPending||0):0)+adjPendingCount()},
+  {id:'adjustments',label:'Damage / Expiry',kw:'write off expired broken',icon:I.damage,group:'Inventory',badge:()=>adjPendingCount(),show:()=>false}, /* merged into Stock Adjustments (tab “Damaged / expired”) */
   {id:'expiry',label:'Near Expiry',kw:'best before bb dates',icon:I.hourglass,group:'Inventory',badge:()=>nearExpiryCount()},
   {id:'catalog',label:'Catalogue',kw:'items products prices',icon:I.catalog,group:'Inventory'},
   {id:'labels',label:'Shelf Labels',kw:'barcode print',icon:I.tag,group:'Inventory'},
   {id:'mfg',label:'Manufacturing',kw:'production recipe batch ingredients kitchen dymo lot traceability',icon:I.factory,group:'Inventory',show:()=>!!(MFG&&MFG.access)},
-  {id:'sales',label:'Sales',kw:'invoice customers statements credit',icon:I.invoice,group:'Sales & Cash',need:'*',perm:'sales',badge:()=>salesOverdueCount()},
-  {id:'online',label:'Online Orders',kw:'web square online pickup delivery customer',icon:I.inbox,group:'Sales & Cash',badge:()=>S.onlineActive||0},
-  {id:'cash',label:'Cash on Hand',kw:'banking till drawer',icon:I.wallet,group:'Sales & Cash'},
+  {id:'sales',label:'Sales',kw:'invoice customers statements credit',icon:I.invoice,group:'Selling',area:'sales',need:'*',perm:'sales',badge:()=>salesOverdueCount()},
+  {id:'online',label:'Online Orders',kw:'web square online pickup delivery customer',icon:I.inbox,group:'Selling',area:'sales',badge:()=>S.onlineActive||0},
+  {id:'cash',label:'Cash on Hand',kw:'banking till drawer',icon:I.wallet,group:'Cash',area:'sales'},
   {id:'suppliers',label:'Suppliers',icon:I.supplier,group:'Admin',need:'supplier.manage'},
   {id:'locations',label:'Locations',icon:I.location,group:'Admin',need:'location.manage'},
   {id:'users',label:'Users & Roles',icon:I.users,group:'Admin',need:'*'},
@@ -1891,13 +1892,27 @@ function adjPendingCount(){return (S.adjReq||[]).filter(r=>r.status==='pending'&
 const ADJST={pending:{l:'Pending',c:'p-req'},approved:{l:'Approved',c:'p-done'},rejected:{l:'Rejected',c:'p-cancel'},cancelled:{l:'Cancelled',c:'p-cancel'},reversed:{l:'Reversed',c:'p-cancel'}};
 const adjPill=s=>`<span class="pill ${(ADJST[s]||{c:'p-draft'}).c}">${(ADJST[s]||{l:s}).l}</span>`;
 /* ---- menu state (remembered on this device) ---- */
-const NAVUI={q:'',closed:{},fav:[],recent:[],idx:0};
+const NAVUI={q:'',closed:{},fav:[],recent:[],idx:0,area:'stock'};
+try{NAVUI.area=localStorage.getItem('nav.area')==='sales'?'sales':'stock';}catch(e){}
 try{NAVUI.closed=JSON.parse(localStorage.getItem('nav.closed')||'{}')||{};}catch(e){}
 try{NAVUI.fav=JSON.parse(localStorage.getItem('nav.fav')||'[]')||[];}catch(e){}
 try{NAVUI.recent=JSON.parse(localStorage.getItem('nav.recent')||'[]')||[];}catch(e){}
 function navSaveClosed(){try{localStorage.setItem('nav.closed',JSON.stringify(NAVUI.closed));}catch(e){}}
 function navSaveFav(){try{localStorage.setItem('nav.fav',JSON.stringify(NAVUI.fav));}catch(e){}}
-function navGroupOf(r){const n=NAV.find(x=>x.id===r);return n?n.group:'';}
+function navGroupOf(r){const n=NAV.find(x=>x.id===r);return n?(n.area==='sales'?'Shayona Sales › ':'')+n.group:'';}
+/* SHAYONA SALES AREA (UAT 5.3): sales, online orders and cash live in their own area, apart from stock control */
+const navAreaOf=n=>n&&n.area==='sales'?'sales':'stock';
+function navSalesItems(){return NAV.filter(n=>n.area==='sales'&&navVisible(n));}
+function navSetArea(a,open){NAVUI.area=a==='sales'?'sales':'stock';try{localStorage.setItem('nav.area',NAVUI.area);}catch(e){}
+  if(open){const cur=NAV.find(x=>x.id===route);if(navAreaOf(cur)===NAVUI.area&&route!=='dashboard'){renderNav();return;}
+    const first=NAVUI.area==='sales'?(navSalesItems()[0]||{}).id:'dashboard';if(first)go(first);else renderNav();}else renderNav();}
+function navAreaSwitch(){if(HELPER||!navSalesItems().length)return '';const b=navSalesItems().reduce((t,n)=>t+navBadge(n),0);
+  return `<div class="nav-area" role="tablist" aria-label="Area"><button type="button" role="tab" data-navarea="stock" class="${NAVUI.area==='stock'?'on':''}" aria-selected="${NAVUI.area==='stock'}">${svg(I.box,14)}<span>Stock control</span></button><button type="button" role="tab" data-navarea="sales" class="${NAVUI.area==='sales'?'on':''}" aria-selected="${NAVUI.area==='sales'}">${svg(I.trend,14)}<span>Shayona Sales</span>${b&&NAVUI.area!=='sales'?`<i class="na-dot">${b}</i>`:''}</button></div>`;}
+(function(){const st=document.createElement('style');st.textContent=`.nav-area{display:flex;gap:4px;margin:2px 10px 6px;padding:3px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border)}
+  .nav-area button{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;border:0;border-radius:8px;padding:7px 4px;background:none;color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer;position:relative;white-space:nowrap}
+  .nav-area button.on{background:var(--accent);color:#fff}.nav-area button:not(.on):hover{color:var(--ink)}
+  .nav-area .na-dot{font-style:normal;background:var(--crit);color:#fff;border-radius:9px;font-size:10px;padding:0 5px;line-height:16px}
+  .app.rail .nav-area{flex-direction:column;margin:2px 6px 6px}.app.rail .nav-area span{display:none}`;document.head.appendChild(st);})();
 function navItem(id){const n=NAV.find(x=>x.id===id);return n&&navVisible(n)?n:null;}
 function navBadge(n){try{return n&&n.badge?(+n.badge()||0):0;}catch(e){return 0;}}
 function navFavs(){return NAVUI.fav.map(navItem).filter(Boolean);}
@@ -1910,7 +1925,9 @@ function navItemHtml(n,fav){const b=navBadge(n);const on=NAVUI.fav.includes(n.id
   return `<button class="nav-item ${route===n.id?'active':''}" data-route="${n.id}" title="${esc(n.label)}">${svg(n.icon)}<span class="ni-label">${n.label}</span>${b?`<span class="badge-count">${b}</span>`:''}<span class="ni-star${on?' on':''}" data-navfav="${n.id}" role="button" tabindex="-1" title="${on?'Remove from':'Add to'} Favourites" aria-label="${on?'Remove from':'Add to'} Favourites">${svg(I.star,14)}</span></button>`;}
 function renderNav(){
   const q=(NAVUI.q||'').trim().toLowerCase();
-  const vis=NAV.filter(navVisible).filter(n=>navMatch(n,q));
+  {const cur=NAV.find(x=>x.id===route);if(cur&&route!=='dashboard'&&navAreaOf(cur)!==NAVUI.area){NAVUI.area=navAreaOf(cur);try{localStorage.setItem('nav.area',NAVUI.area);}catch(e){}}}
+  if(NAVUI.area==='sales'&&!navSalesItems().length)NAVUI.area='stock';
+  const vis=NAV.filter(navVisible).filter(n=>navMatch(n,q)).filter(n=>q||n.id==='dashboard'||navAreaOf(n)===NAVUI.area);
   const groups=[];
   const favs=q?[]:navFavs();
   if(favs.length)groups.push({name:'Favourites',items:favs,fav:true});
@@ -1926,7 +1943,7 @@ function renderNav(){
   });
   if(!groups.length)html=`<div class="nav-empty">No menu item matches “${esc(NAVUI.q)}”</div>`;
   else if(!q&&!favs.length&&!HELPER)html=`<div class="nav-tip">${svg(I.star,13)} Tip: tap the star next to a screen to pin it here.</div>`+html;
-  document.getElementById('nav').innerHTML=html;
+  document.getElementById('nav').innerHTML=(q?'':navAreaSwitch())+html;
   const mt=document.getElementById('mtabs');
   const mob=MOBILE.filter(id=>navItem(id));
   mt.innerHTML=mob.map(id=>{const n=NAV.find(x=>x.id===id);const b=navBadge(n);return `<button class="mtab ${route===id?'active':''}" data-route="${id}">${svg(n.icon,20)}<span>${esc(n.short||n.label.split(' ')[0])}</span>${b?`<span class="badge-count">${b}</span>`:''}</button>`;}).join('')+`<button class="mtab ${!mob.includes(route)?'active':''}" data-route="__more"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>Menu</span></button>`;
@@ -1941,6 +1958,7 @@ function renderNav(){
 function go(r,fromHistory){
   if(r==='__more'){toggleSidebar(true);return;}
   if(HELPER)r='stocktake';
+  if(r==='adjustments'){saTab='writeoff';r='stockadj';}
   if(typeof PAGE!=='undefined'&&!PAGE[r])r='dashboard';
   const changed=r!==route;route=r;
   if(changed&&!fromHistory){NAVUI.idx++;try{history.pushState({route:r,idx:NAVUI.idx},'',location.pathname);}catch(e){}}
@@ -1981,7 +1999,7 @@ function homeShortcuts(){
   const add=(n,why)=>{if(n&&!seen.has(n.id)){seen.add(n.id);pick.push({n,why});}};
   navFavs().forEach(n=>add(n,'fav'));
   NAV.filter(navVisible).filter(n=>navBadge(n)>0).forEach(n=>add(n,'due'));
-  ['transfers','stocktake','adjustments','expiry','catalog','orders','cash'].forEach(id=>{const n=navItem(id);if(n&&navVisible(n))add(n,'');});
+  ['transfers','stocktake','stockadj','expiry','catalog','orders','cash'].forEach(id=>{const n=navItem(id);if(n&&navVisible(n))add(n,'');});
   const cards=pick.slice(0,8).map(({n,why})=>{const b=navBadge(n);
     const note=b?`${b} waiting`:why==='fav'?'Favourite':why==='recent'?'Recently used':n.group;
     return `<button type="button" class="qa-card${b?' due':''}" data-route="${n.id}"><span class="qa-ic">${svg(n.icon,20)}</span><span class="qa-tx"><b>${esc(n.label)}</b><small>${why==='fav'?svg(I.star,11)+' ':''}${esc(note)}</small></span>${b?`<span class="badge-count">${b}</span>`:''}</button>`;}).join('');
@@ -2143,6 +2161,10 @@ function ssRows(locId){
   });
   return rows;
 }
+/* SPEED (UAT): the stock-status maths for every centre is cached until new data arrives (any server request),
+   so switching tabs / filters / coming back to the screen is instant */
+function ssPrepKey(){return (window.__dataVer||0)+'|'+visLocs().join(',')+'|'+(S.items||[]).length+'|'+JSON.stringify(ssSettings());}
+function ssPrepCached(){const k=ssPrepKey();if(SS._prepK===k&&SS._all)return;ssPrep();SS._prepK=ssPrepKey();}
 function ssPrep(){SS._fr=ssBuildFirstReceipt();SS._fl=ssBuildFlows();SS._all={};visLocs().forEach(s=>{SS._all[s]=ssRows(s);});
   SS._surplus={};visLocs().forEach(s=>{(SS._all[s]||[]).forEach(r=>{if(r.soh>0&&['excess','slow','dead'].includes(r.calc.key)){(SS._surplus[r.id]=SS._surplus[r.id]||[]).push({store:s,qty:r.calc.available>0?r.calc.available:r.soh});}});});}
 function ssStoreRows(){let all=[];ssSelectedStores().forEach(s=>{all=all.concat(SS._all[s]||[]);});return all;}
@@ -2155,9 +2177,14 @@ function ssPendingMap(){const cfg=ssSettings();const m={};const td=today();
   return m;}
 function ssCrossStore(id,exceptStore){return (SS._surplus&&SS._surplus[id]||[]).filter(x=>x.store!==exceptStore);}
 function vStockStatus(v){
+  if(SS._prepK===ssPrepKey()&&SS._all)return vStockStatusNow(v);
+  v.innerHTML=`<div class="card empty">${svg(I.box,30)}<div>Working out stock status for ${visLocs().length} centre${visLocs().length===1?'':'s'}…</div></div>`;
+  setTimeout(()=>{if(route==='stockstatus'&&document.body.contains(v))vStockStatusNow(v);},16);
+}
+function vStockStatusNow(v){
   if(!S.win||!Object.keys(S.win).length){/* still fine; windows may be empty until sync */}
   if(SS.fStores==null)SS.fStores=(scoped()?[HOME||visLocs()[0]].filter(Boolean):[]);
-  ssPrep();
+  ssPrepCached();
   const stores=visLocs();
   const cats=[...new Set(S.items.filter(i=>i.active!==false).map(i=>i.category||'Uncategorised'))].sort();
   const tabs=[['report','Status report']].concat(scoped()?[]:[['centres','By centre']]).concat([['po','Suggested PO / Stock Transfer'],['expiry','Expiry'],['log','Transfer log'],['settings','Settings']]);
@@ -2357,18 +2384,28 @@ function vBbRegister(box){
         if(error){toast(error.message||'Could not save',true);return false;}toast('Best-before saved');await loadBatches();vBbRegister(box);}});});
 }
 
+/* WEEKLY EXPIRY EMAIL (migration 125 + edge function expiry-mail): sent automatically every Monday; the Super Admin can preview or send now */
+function expMailSend(mode){const pv=mode==='preview';
+  stackConfirm(pv?'Email preview to me':'Send weekly expiry email now',pv?'All-centre summary, to your email only':'Every centre + National / Super Admins',
+    pv?`<div>You’ll get this week’s all-centre expiry report (expired or expiring within 30 days).</div>`:`<div>Each centre’s staff get their own list of expired and soon-to-expire stock, and National / Super Admins get the summary. <b>This also happens automatically every Monday morning</b> — only send now if you need it today.</div>`,
+    {okLabel:pv?'Send preview':'Send to everyone',onOk:()=>{(async()=>{toast('Sending…');
+      const{data,error}=await sb.functions.invoke('expiry-mail',{body:{mode:pv?'preview':'weekly',days:30}});
+      let msg=error?(error.message||'Failed'):(data&&data.error)||'';if(error&&error.context&&typeof error.context.json==='function'){try{const j=await error.context.json();if(j&&j.error)msg=j.error;}catch(e){}}
+      if(msg)return toast(/not found|failed to send|404/i.test(msg)?'Deploy the expiry-mail edge function first (and run 125)':msg,true);
+      toast(pv?'Preview sent to your email':`Sent ${data.sent||0} email${data.sent===1?'':'s'} for ${data.centres||0} centre${data.centres===1?'':'s'}`);})();}});}
 function vExpiry(v){
   const cfg=ssSettings();const L=expLocs();const rows=ssExpiryRows(L);const multi=L.length>1;
   const head=`<div class="rep-controls"><div class="banner info" style="flex:1;margin:0">${svg(I.alert,17)}<div>Stock nearing its best-before date — within ${cfg.expiry_warn_days} days, or at risk of not selling in time. Showing <b>${esc(expLabel())}</b>${multi?` (${L.length} centres)`:''}.</div></div>
     <div class="rep-actions no-print">${expPickerHtml()}${rows.length?`<button class="btn" data-expexport="csv" title="One file for the centres shown">${svg(I.receipt,15)} CSV</button><button class="btn" data-expexport="xlsx" title="Excel: everything shown, plus one sheet per centre">${svg(I.receipt,15)} Excel</button>${multi?`<button class="btn" data-expexport="percentre" title="A separate CSV file for each centre shown">${svg(I.receipt,15)} CSV per centre</button>`:''}`:''}</div></div>`;
   const byC=multi&&rows.length?`<div class="exp-sum">${L.map(id=>{const r=ssExpiryRows([id]);if(!r.length)return '';const val=r.reduce((a,x)=>a+x.risk*(x.it.unit_cost||0),0);const soon=r.filter(x=>x.dte<=30).length;return `<button type="button" class="exp-c" data-expone="${id}"><b>${esc(loc(id).name)}</b><span>${r.length} batch${r.length===1?'':'es'}${soon?` · <em>${soon} ≤30 days</em>`:''}</span><span class="tnum">${money0(val)} at risk</span></button>`;}).join('')}</div>`:'';
-  const EXT=`<div class="rep-tabs no-print" style="margin:0 0 14px"><button class="rep-tab ${expTab==='near'?'active':''}" data-exptab="near">Near expiry</button><button class="rep-tab ${expTab==='reg'?'active':''}" data-exptab="reg">All best-before dates</button></div>`;
+  const EXT=`<div class="rep-tabs no-print" style="margin:0 0 14px"><button class="rep-tab ${expTab==='near'?'active':''}" data-exptab="near">Near expiry</button><button class="rep-tab ${expTab==='reg'?'active':''}" data-exptab="reg">All best-before dates</button>${ROLE==='super_admin'?`<div class="spacer"></div><button class="btn sm" data-expmail="preview" title="Email this week’s all-centre expiry report to you only">${svg(I.inbox,14)} Email preview to me</button><button class="btn sm" data-expmail="weekly" title="Send each centre its weekly expiry email now (normally sent automatically every Monday morning)">${svg(I.inbox,14)} Send weekly email now</button>`:''}</div>`;
   if(expTab==='reg'){v.innerHTML=EXT+`<div class="rep-controls"><div class="banner info" style="flex:1;margin:0">${svg(I.hourglass||I.alert,17)}<div>Every best-before date held, item by item — earliest first — for <b>${esc(expLabel())}</b>, plus any stock with <b>no date recorded</b>.</div></div><div class="rep-actions no-print">${expPickerHtml()}</div></div><div id="bbr-box"></div>`;}
   else v.innerHTML=EXT+head+byC+(rows.length?expiryBodyHtml(rows,cfg):`<div class="card empty">${svg(I.check,34)}<div>Nothing near expiry (within ${cfg.expiry_warn_days} days) for ${esc(expLabel())} right now. Best-before dates are captured as stock is received; older stock shows no date until the next stock take.</div></div>`);
   const d=document.getElementById('exp-pick');
   if(d){const boxes=()=>[...d.querySelectorAll('input[type=checkbox]')];
     d.querySelector('[data-xall]').onclick=()=>boxes().forEach(b=>b.checked=true);d.querySelector('[data-xnone]').onclick=()=>boxes().forEach(b=>b.checked=false);
     d.querySelector('[data-xgo]').onclick=()=>{const on=boxes().filter(b=>b.checked).map(b=>b.value);if(!on.length)return toast('Tick at least one centre',true);expSel=on.length===boxes().length?[]:on;try{localStorage.setItem('exp.sel',JSON.stringify(expSel));}catch(e){}vExpiry(v);};}
+  v.querySelectorAll('[data-expmail]').forEach(b=>b.onclick=()=>expMailSend(b.dataset.expmail));
   v.querySelectorAll('[data-expone]').forEach(b=>b.onclick=()=>{expSel=[b.dataset.expone];try{localStorage.setItem('exp.sel',JSON.stringify(expSel));}catch(e){}vExpiry(v);});
   v.querySelectorAll('[data-exptab]').forEach(b=>b.onclick=()=>{expTab=b.dataset.exptab;vExpiry(v);});
   if(expTab==='reg')vBbRegister(document.getElementById('bbr-box'));
@@ -2487,7 +2524,7 @@ function ssPoHtml(){
 }
 /* ---- convert reorder suggestions into a stock transfer ---- */
 function ssItemsByStatus(locId,keys){
-  ssPrep();
+  ssPrepCached();
   const rows=(SS._all[locId]||[]).filter(r=>keys.includes(r.calc.key));
   return rows.map(r=>{const it=item(r.id);const pk=r.calc.orderQty>0?r.calc.orderQty:Math.max(1,Math.round(r.calc.rop)||1);return {item:r.id,qty:recPk(pk,it)};}).filter(x=>x.qty>0);
 }
@@ -2580,7 +2617,7 @@ function ssDownload(base,header,data,fmt){
 }
 
 /* ---------- views ---------- */
-const PAGE={mfg:['Manufacturing','Recipes, production runs, ingredients, labels and traceability — Central Warehouse'],stockadj:['Stock Adjustments','Move stock between codes, record found stock, correct a figure'],online:['Online Orders','Square online, pickup and delivery orders for your centre — customer, items and notes'],warehouse:['Warehouse Allocation','Your share of Central Warehouse stock, allocation requests and the warehouse stock plan'],cash:['Cash on Hand','Cash counts, banking, paid outs and short / over against Square cash sales'],labels:['Shelf Labels','Barcode shelf labels, 33 per A4 sheet (70 × 27 mm)'],dashboard:['Home','Live view across your sites'],reports:['Reports','Performance across your centres'],stockstatus:['Stock Status','Excess, reorder & dead-stock by item and category'],insights:['Centre Insights','Top sellers and movers per centre'],perf:['Sales & Performance','Net sales, orders and baskets from Square'],transfers:['Stock Transfers','Move stock with full transit tracking'],orders:['Purchase Orders','Order and track what’s coming in'],stocktake:['Stock Take','Live-adjusted physical counts'],adjustments:['Damage & Expiry','Report, approve and track damaged/expired stock'],freight:['Freight','Track carrier consignments (connotes)'],receipts:['Goods Receipts','Record supplier deliveries'],expiry:['Near Expiry','Stock nearing best-before across your centres'],invoices:['Sales','Invoices, customers, statements and ageing'],sales:['Sales','Invoices, customers, statements and ageing'],catalog:['Catalogue','Items, stock and storage locations'],suppliers:['Suppliers','Who you order from'],locations:['Locations','Sites and stores'],users:['Users & Roles','Access control'],audit:['Audit Log','Every action, timestamped'],settings:['Square Sync','Connection & sync']};
+const PAGE={mfg:['Manufacturing','Recipes, production runs, ingredients, labels and traceability — Central Warehouse'],stockadj:['Stock Adjustments','Damaged, expired, found, wrong code or count correction — one place for every stock change'],online:['Online Orders','Square online, pickup and delivery orders for your centre — customer, items and notes'],warehouse:['Warehouse Allocation','Your share of Central Warehouse stock, allocation requests and the warehouse stock plan'],cash:['Cash on Hand','Cash counts, banking, paid outs and short / over against Square cash sales'],labels:['Shelf Labels','Barcode shelf labels, 33 per A4 sheet (70 × 27 mm)'],dashboard:['Home','Live view across your sites'],reports:['Reports','Performance across your centres'],stockstatus:['Stock Status','Excess, reorder & dead-stock by item and category'],insights:['Centre Insights','Top sellers and movers per centre'],perf:['Sales & Performance','Net sales, orders and baskets from Square'],transfers:['Stock Transfers','Move stock with full transit tracking'],orders:['Purchase Orders','Order and track what’s coming in'],stocktake:['Stock Take','Live-adjusted physical counts'],adjustments:['Damage & Expiry','Report, approve and track damaged/expired stock'],freight:['Freight','Track carrier consignments (connotes)'],receipts:['Goods Receipts','Record supplier deliveries'],expiry:['Near Expiry','Stock nearing best-before across your centres'],invoices:['Sales','Invoices, customers, statements and ageing'],sales:['Sales','Invoices, customers, statements and ageing'],catalog:['Catalogue','Items, stock and storage locations'],suppliers:['Suppliers','Who you order from'],locations:['Locations','Sites and stores'],users:['Users & Roles','Access control'],audit:['Audit Log','Every action, timestamped'],settings:['Square Sync','Connection & sync']};
 /* ---------- shelf labels (70 x 27 mm, 33 per A4: 3 × 11, edge to edge) ---------- */
 const LBL={q:'',cat:'all',lines:[],src:'barcode',start:1,page:0,show:{price:true,weight:true,barcode:true},dx:0,dy:0};
 const LBL_COLS=3,LBL_ROWS=10,LBL_PER=33;
@@ -2975,6 +3012,7 @@ function helpCtx(){
     if(/^PO-/.test(h))return 'panel:order';
   }
   if(!document.getElementById('userDrop').hidden)return 'account';
+  if(typeof route!=='undefined'&&route==='stockadj'&&typeof saTab!=='undefined'&&saTab==='writeoff')return 'route:adjustments';
   return 'route:'+(typeof route!=='undefined'?route:'dashboard');
 }
 function helpCtxLabel(ctx){const m={login:'Sign in',account:'Your account',scan:'Scanning a stock take item','panel:picking':'Picking a transfer','panel:stocktake':'Counting a stock take','modal:newtransfer':'New stock transfer','modal:neworder':'New purchase order','modal:newreceipt':'New goods receipt','modal:receive-transfer':'Receiving a transfer','modal:receive-order':'Receiving a purchase order','modal:newstock':'Starting a stock take','modal:newadj':'Reporting damage or expiry','modal:connote':'Adding a freight connote','modal:newsupplier':'Adding a supplier','panel:item':'Item details','panel:transfer':'A transfer','panel:order':'A purchase order'};
@@ -2995,19 +3033,86 @@ function helpSearch(q,limit){
   return res.sort((a,b)=>b.sc-a.sc).slice(0,limit||6);
 }
 let HP={tab:'screen',chat:[],busy:false,listening:false,rec:null,speak:false};
+
+/* =================== HOW-TO GUIDES + FIRST-LOGIN TOUR (UAT 5.7) ===================
+   One page of “How do I…” per role, opened from the ? button (tab “How to”), and a short
+   tour of the 4–5 things that role does, shown once on first sign-in (can be re-run any time). */
+const HOWTO={
+  centre:[
+    {t:'Request stock',ic:'transfer',r:'transfers',why:'Order what your centre needs from the Central Warehouse (or another centre).',s:['Open <b>Transfers</b> and click <b>Request stock</b>.','Choose where it comes <b>from</b> and your centre as <b>to</b>.','Add each item and the number of <b>boxes</b>. Check the summary, then <b>Submit</b>.','You’ll see it move through <b>Approved → Packed → On the way</b>.']},
+    {t:'Receive a delivery',ic:'truck',r:'transfers',why:'When boxes arrive, record what actually came so your stock is right.',s:['On <b>Home</b>, click <b>Receive</b> next to the delivery (or open it in <b>Transfers</b>).','Count each item and enter the boxes received. Anything short is shown as <b>Missing</b>.','Add the best-before date if asked, then <b>Receive stock</b>.']},
+    {t:'Count your stock',ic:'stocktake',r:'stocktake',why:'A full count every month (by the 20th) keeps the figures honest.',s:['Open <b>Stock Take</b> and start (or continue) the count for your centre.','Scan or search each item and type what is on the shelf, with its best-before date.','When everything is counted, click <b>Finalise</b>. Big differences are flagged for checking.']},
+    {t:'Report damaged or expired stock',ic:'damage',r:'stockadj',tab:'writeoff',why:'Take broken or out-of-date stock off the system so nobody tries to sell or send it.',s:['Open <b>Stock Adjustments</b> → <b>New adjustment</b>.','Choose <b>Damaged</b> or <b>Expired</b>, pick the item and quantity, and give a short reason.','Submit — an approver checks it, then the stock is removed (and from Square).','Tip: expired batches can also be written off straight from <b>Near Expiry</b>.']},
+    {t:'Check what’s about to expire',ic:'hourglass',r:'expiry',why:'Sell it first, move it, or write it off. You also get an email about this every Monday.',s:['Open <b>Near Expiry</b>. Red rows have already expired.','Put soon-to-expire stock at the front, or ask about moving it to a busier centre.','Use <b>Write off</b> for anything already expired.']},
+  ],
+  admin:[
+    {t:'Count the cash',ic:'wallet',r:'cash',why:'Cash on Hand compares your count with Square’s cash sales.',s:['Open <b>Shayona Sales → Cash on Hand</b>.','Enter the count by note and coin, then <b>Save</b>. Short / over is worked out for you.','Record banking and any paid-outs so the balance stays right.']},
+  ],
+  hub:[
+    {t:'Pack and send a transfer',ic:'box',r:'transfers',why:'Approved requests need packing, then sending with the freight.',s:['On <b>Home</b>, click <b>Pack</b> (or open an <b>Approved</b> transfer).','Click <b>Pick items</b>, enter the boxes you are sending from each location. Out of stock? Send a substitute or leave it for back order.','When the freight collects, click <b>Mark sent</b> and add the tracking number.']},
+    {t:'Receive a purchase order',ic:'order',r:'orders',why:'Stock from suppliers comes in against its PO, with location and best-before for every line.',s:['Open <b>Purchase Orders</b> and click <b>Receive</b> on the order.','Enter boxes received, the <b>location · aisle</b> and <b>best-before</b> for each line. Extra items can be added here.','Click <b>Receive</b>. Missing lines stay open on the PO.']},
+    {t:'Move stock or fix a code',ic:'sync',r:'stockadj',why:'Stock on the wrong code, repacks or found stock.',s:['Open <b>Stock Adjustments</b> → <b>New adjustment</b>.','Choose <b>Wrong code / repack</b>, <b>Found stock</b> or <b>Count correction</b>. The current location and best-before are shown.','Submit — it is checked by another approver before stock changes.']},
+  ],
+  nat:[
+    {t:'Approve requests',ic:'check',r:'dashboard',why:'Transfers, purchase orders and adjustments wait for you. You can’t approve your own.',s:['<b>Home → What do I need to do today?</b> lists everything waiting.','Open each one, check the quantities (the requesting centre’s stock and usage are shown), then <b>Approve</b> or <b>Reject</b> with a reason.']},
+    {t:'Plan reorders',ic:'chart',r:'stockstatus',why:'Stock Status shows what to reorder, what is excess and what is not selling.',s:['Open <b>Stock Status</b> and pick the centres.','Use <b>Suggested PO / Stock Transfer</b> to raise a PO or move surplus between centres.']},
+    {t:'Watch expiry across centres',ic:'hourglass',r:'expiry',why:'The Monday email summarises every centre; Near Expiry has the detail.',s:['Open <b>Near Expiry</b>, tick the centres you want.','Super Admin: <b>Email preview to me</b> shows this week’s email.']},
+  ],
+};
+function howtoSets(){const nat=ROLE==='super_admin'||ROLE==='national_admin';const out=[];
+  if(nat)out.push(['Approving & planning',HOWTO.nat]);
+  if(typeof atHub==='function'&&atHub())out.push(['Central Warehouse',HOWTO.hub]);
+  out.push(['Running a centre',HOWTO.centre.concat(ROLE!=='user'?HOWTO.admin:[])]);
+  return out;}
+function howtoTour(){const nat=ROLE==='super_admin'||ROLE==='national_admin';
+  if(nat)return HOWTO.nat.concat([HOWTO.centre[3],HOWTO.centre[4]]);
+  if(typeof atHub==='function'&&atHub())return HOWTO.hub.concat([HOWTO.centre[1],HOWTO.centre[3]]);
+  return HOWTO.centre.slice();}
+function howtoCard(h,i){return `<details class="hp-topic"${i===0?' open':''}><summary><span class="hp-sec">How to</span>${esc(h.t)}</summary><div class="hp-body"><p>${h.why}</p><ol>${h.s.map(x=>`<li>${x}</li>`).join('')}</ol><button class="btn sm primary" data-howgo="${h.r}"${h.tab?` data-howtab="${h.tab}"`:''}>Show me ›</button></div></details>`;}
+function howtoHtml(){return `<div class="hp-more" style="margin:0 0 10px">The few things you’ll do most, step by step. <button class="btn sm" id="hp-tour">${svg(I.play||I.bolt,13)} Take the tour again</button></div>`+howtoSets().map(([g,list])=>`<div class="hp-group">${esc(g)}</div>`+list.map(howtoCard).join('')).join('');}
+function howtoGo(r,tab){if(tab==='writeoff')saTab='writeoff';closeHelp();tourClose(true);go(r);}
+/* ---- first-login tour ---- */
+const tourKey=()=>'tour.v1.'+((ME&&ME.id)||'');
+function tourClose(done){const el=document.getElementById('tour');if(el)el.remove();if(done){try{localStorage.setItem(tourKey(),'1');}catch(e){}}}
+function tourStart(force){if(HELPER)return;if(!force){try{if(localStorage.getItem(tourKey()))return;}catch(e){return;}}
+  const steps=howtoTour();let i=0;
+  const draw=()=>{let el=document.getElementById('tour');if(!el){el=document.createElement('div');el.id='tour';el.setAttribute('role','dialog');el.setAttribute('aria-modal','true');document.body.appendChild(el);}
+    const h=steps[i],last=i===steps.length-1;
+    el.innerHTML=`<div class="tour-card"><div class="tour-top"><span>${i===0?'Welcome! ':''}Here’s what you’ll do most · ${i+1} of ${steps.length}</span><button class="x" data-tour="skip" aria-label="Close tour">${svg(I.x,18)}</button></div>
+      <div class="tour-ic">${svg(I[h.ic]||I.info,26)}</div><h3>${esc(h.t)}</h3><p class="tour-why">${h.why}</p><ol>${h.s.map(x=>`<li>${x}</li>`).join('')}</ol>
+      <div class="tour-dots">${steps.map((_,k)=>`<i class="${k===i?'on':''}"></i>`).join('')}</div>
+      <div class="tour-foot"><button class="btn" data-tour="skip">Skip tour</button><div class="spacer"></div>${i?`<button class="btn" data-tour="back">Back</button>`:''}<button class="btn" data-tour="show">Show me</button><button class="btn primary" data-tour="next">${last?'Finish':'Next ›'}</button></div>
+      <div class="tour-hint">You can open this again any time: <b>?</b> → <b>How to</b>.</div></div>`;
+    el.querySelectorAll('[data-tour]').forEach(b=>b.onclick=()=>{const a=b.dataset.tour;
+      if(a==='skip')return tourClose(true);if(a==='back'){i=Math.max(0,i-1);return draw();}
+      if(a==='show')return howtoGo(h.r,h.tab);if(last)return tourClose(true);i++;draw();});
+    const nx=el.querySelector('[data-tour="next"]');if(nx)nx.focus();};
+  draw();}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('tour')){e.stopPropagation();tourClose(true);}},true);
+(function(){const st=document.createElement('style');st.textContent=`#tour{position:fixed;inset:0;z-index:9500;background:rgba(10,20,35,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+  .tour-card{background:var(--surface);color:var(--ink);border-radius:16px;max-width:480px;width:100%;padding:18px 20px 14px;box-shadow:0 20px 60px rgba(0,0,0,.35);max-height:92vh;overflow:auto}
+  .tour-top{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);font-weight:600}
+  .tour-ic{width:48px;height:48px;border-radius:14px;background:var(--accent-soft,rgba(14,143,131,.12));color:var(--accent);display:flex;align-items:center;justify-content:center;margin:12px 0 8px}
+  .tour-card h3{margin:0 0 4px;font-size:19px}.tour-why{color:var(--muted);margin:0 0 8px;font-size:14px}.tour-card ol{margin:0 0 6px 18px;padding:0;font-size:14px;line-height:1.55}
+  .tour-dots{display:flex;gap:6px;justify-content:center;margin:12px 0}.tour-dots i{width:8px;height:8px;border-radius:50%;background:var(--border-strong)}.tour-dots i.on{background:var(--accent);width:20px;border-radius:4px}
+  .tour-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.tour-hint{font-size:11.5px;color:var(--faint);margin-top:10px;text-align:center}`;document.head.appendChild(st);})();
 function openHelp(tab){
   const ctx=helpCtx();let el=document.getElementById('helpPanel');
   if(!el){el=document.createElement('aside');el.id='helpPanel';el.className='hp';el.setAttribute('role','dialog');el.setAttribute('aria-label','Help');document.body.appendChild(el);}
   if(tab)HP.tab=tab;
   const mine=helpTopicsForRole().filter(t=>t.ctx.includes(ctx));
   el.innerHTML=`<div class="hp-head"><div><div class="hp-title">Help</div><div class="hp-sub">${esc(helpCtxLabel(ctx))} · press F1 any time</div></div><button class="x" id="hp-x" aria-label="Close help">${svg(I.x,20)}</button></div>
-    <div class="hp-tabs"><button data-hptab="screen" class="${HP.tab==='screen'?'on':''}">This screen</button><button data-hptab="all" class="${HP.tab==='all'?'on':''}">All help</button><button data-hptab="ask" class="${HP.tab==='ask'?'on':''}">Ask a question</button></div>
+    <div class="hp-tabs"><button data-hptab="screen" class="${HP.tab==='screen'?'on':''}">This screen</button><button data-hptab="howto" class="${HP.tab==='howto'?'on':''}">How to</button><button data-hptab="all" class="${HP.tab==='all'?'on':''}">All help</button><button data-hptab="ask" class="${HP.tab==='ask'?'on':''}">Ask a question</button></div>
     <div class="hp-main" id="hp-main"></div>`;
   el.classList.add('show');
   const main=el.querySelector('#hp-main');
   if(HP.tab==='screen'){
     main.innerHTML=mine.length?mine.map((t,i)=>helpTopicHtml(t,i===0)).join('')+`<div class="hp-more">Need something else? Try <b>All help</b> or <b>Ask a question</b>.</div>`
-      :`<div class="hp-empty">There is no guide page for this exact screen yet.<br>Try <b>All help</b> or <b>Ask a question</b>.</div>`;
+      :`<div class="hp-empty">There is no guide page for this exact screen yet.<br>Try <b>How to</b>, <b>All help</b> or <b>Ask a question</b>.</div>`;
+  } else if(HP.tab==='howto'){
+    main.innerHTML=howtoHtml();
+    main.querySelectorAll('[data-howgo]').forEach(b=>b.onclick=()=>howtoGo(b.dataset.howgo,b.dataset.howtab));
+    const tb=main.querySelector('#hp-tour');if(tb)tb.onclick=()=>{closeHelp();tourStart(true);};
   } else if(HP.tab==='all'){
     main.innerHTML=`<div class="search" style="max-width:none;margin-bottom:10px">${svg(I.search,16)}<input id="hp-q" placeholder="Search the guide…" autocomplete="off"></div><div id="hp-res"></div>`;
     const draw=()=>{const q=document.getElementById('hp-q').value.trim();const box=document.getElementById('hp-res');
@@ -3345,7 +3450,7 @@ function ooExport(fmt){const L=ooFiltered();if(!L.length)return toast('Nothing t
    Staff request; National / Super Admin approve (their own apply at once).
    ===================================================================== */
 let saTab='pending',saCentre='',saRows=[];
-const SA_KIND={move:'Move between codes',found:'Found stock',correction:'Correction'};
+const SA_KIND={move:'Wrong code / repack',found:'Found stock',correction:'Count correction'};
 const SA_REASONS={move:['Received under the wrong code','Repack (carton → units)','Repack (units → carton)','Duplicate item — merging','Labelled with the wrong code'],
   found:['Found during a check','Found in another storage area','Not received into the system','Returned by a customer'],
   correction:['Counting error','Data entry error','Missing / unexplained loss','Sampling / tasting','Used for an event','Other']};
@@ -3357,10 +3462,13 @@ const saQty=(q,it)=>{if(q==null)return '';const pc=ppc(it);return pc?`${q} pk <s
 async function loadAdjCount(){if(!saCanApprove())return;try{const{count,error}=await sb.from('stock_adjustments').select('id',{count:'exact',head:true}).eq('status','pending');if(!error){S.adjPending=count||0;renderNav();}}catch(e){}}
 async function vStockAdj(v){
   const cs=saCentres();if(saCentre&&!cs.find(c=>c.id===saCentre))saCentre='';
-  v.innerHTML=`<div class="rep-tabs no-print" style="margin:0 0 14px"><button class="rep-tab ${saTab==='pending'?'active':''}" data-satab="pending">Waiting for approval${S.adjPending?` <span class="badge-count" style="margin-left:4px">${S.adjPending}</span>`:''}</button><button class="rep-tab ${saTab==='all'?'active':''}" data-satab="all">All adjustments</button></div>
+  const wo=adjPendingCount();
+  const tabs=`<div class="rep-tabs no-print" style="margin:0 0 14px"><button class="rep-tab ${saTab==='pending'?'active':''}" data-satab="pending">Waiting for approval${S.adjPending?` <span class="badge-count" style="margin-left:4px">${S.adjPending}</span>`:''}</button><button class="rep-tab ${saTab==='all'?'active':''}" data-satab="all">All adjustments</button><button class="rep-tab ${saTab==='writeoff'?'active':''}" data-satab="writeoff">Damaged / expired${wo?` <span class="badge-count" style="margin-left:4px">${wo}</span>`:''}</button></div>`;
+  if(saTab==='writeoff'){v.innerHTML=tabs+`<div id="aj-host"></div>`;v.querySelectorAll('[data-satab]').forEach(b=>b.onclick=()=>{saTab=b.dataset.satab;vStockAdj(v);});vAdjustments(document.getElementById('aj-host'));return;}
+  v.innerHTML=tabs+`
     <div class="toolbar">${cs.length>1?`<select class="filter" id="sa-c"><option value="">${scoped()?'All my centres':'All centres'}</option>${cs.map(c=>`<option value="${c.id}"${c.id===saCentre?' selected':''}>${esc(c.name)}</option>`).join('')}</select>`:''}
-      <div class="spacer"></div><button class="btn" id="sa-tpl">${svg(I.receipt,15)} Template</button><button class="btn" id="sa-up">${svg(I.box,15)} Upload</button><input type="file" id="sa-file" accept=".csv,text/csv,.xlsx,.xls" hidden><button class="btn" id="sa-csv">${svg(I.receipt,15)} Export</button>${HELPER?'':`<button class="btn primary" id="sa-new">${svg(I.plus,16)} New adjustment</button>`}</div>
-    <div class="banner info" style="margin-bottom:12px">${svg(I.info,17)}<div><b>Move between codes</b>: stock on the wrong code, repacks, merging duplicates. <b>Found</b>: stock the system didn’t have. <b>Correction</b>: fix a figure up or down. ${saCanApprove()?'Yours are applied straight away.':'A National or Super Admin approves each one before stock changes.'} Every change goes to Square and to each item’s history.</div></div>
+<div class="spacer"></div><button class="btn" id="sa-tpl">${svg(I.receipt,15)} Template</button><button class="btn" id="sa-up">${svg(I.box,15)} Upload</button><input type="file" id="sa-file" accept=".csv,text/csv,.xlsx,.xls" hidden><button class="btn" id="sa-csv">${svg(I.receipt,15)} Export</button>${HELPER?'':`<button class="btn primary" id="sa-new">${svg(I.plus,16)} New adjustment</button>`}</div>
+    <div class="banner info" style="margin-bottom:12px">${svg(I.info,17)}<div>Pick a reason when you click <b>New adjustment</b>: <b>Damaged</b> or <b>Expired</b> (written off — see the <b>Damaged / expired</b> tab), <b>Found stock</b> (stock the system didn’t have), <b>Wrong code / repack</b> (move stock from one code to another) or <b>Count correction</b> (fix a figure up or down). ${ROLE==='super_admin'?'Found, wrong-code and correction requests you raise are applied straight away.':'Another approver (National or Super Admin) checks each one before stock changes.'} Every change goes to Square and to each item’s history.</div></div>
     <div id="sa-body"><div class="card empty">${svg(I.box,30)}<div>Loading…</div></div></div>`;
   v.querySelectorAll('[data-satab]').forEach(b=>b.onclick=()=>{saTab=b.dataset.satab;vStockAdj(v);});
   const c=document.getElementById('sa-c');if(c)c.onchange=e=>{saCentre=e.target.value;vStockAdj(v);};
@@ -3443,13 +3551,13 @@ function openStockAdj(kind,pre){
   const blank=()=>K==='move'?{from:'',to:'',qf:'',ratio:'1',tbb:'',area:'',aisle:''}:{item:'',sign:'1',d:'',bb:'',area:'',aisle:''};
   let rows=[pre&&pre.item?(K==='move'?{from:pre.item,to:'',qf:'',ratio:'1',tbb:'',area:'',aisle:''}:{item:pre.item,sign:'1',d:'',bb:'',area:'',aisle:''}):blank()];
   modal('New stock adjustment','One or many items — move between codes, found stock or corrections',`
-    <div class="sa-kinds">${Object.entries(SA_KIND).map(([k,l])=>`<button type="button" class="sa-k${k===K?' on':''}" data-sak="${k}"><b>${l}</b><small>${k==='move'?'Take stock off one code, put it on another':k==='found'?'Stock the system didn’t have (+)':'Fix the figure up or down (±)'}</small></button>`).join('')}</div>
+    <div class="sa-kinds"><button type="button" class="sa-k" data-sawo="damage"><b>Damaged</b><small>Broken, torn or spoilt — written off (−)</small></button><button type="button" class="sa-k" data-sawo="expire"><b>Expired</b><small>Past its best-before — written off (−)</small></button>${Object.entries(SA_KIND).map(([k,l])=>`<button type="button" class="sa-k${k===K?' on':''}" data-sak="${k}"><b>${l}</b><small>${k==='move'?'Take stock off one code, put it on another':k==='found'?'Stock the system didn’t have (+)':'Fix the figure up or down (±)'}</small></button>`).join('')}</div>
     <section class="sec"><div class="grid2"><div class="field"><label>Centre</label><select id="sa-loc">${cs.map(c=>`<option value="${c.id}"${c.id===L0?' selected':''}>${esc(c.name)}</option>`).join('')}</select></div><div class="field"><label>Reason * <span style="font-weight:400;color:var(--faint)">(for every line)</span></label><select id="sa-reason"></select></div></div>
       <div id="sa-lines"></div>
       <button type="button" class="addmore" id="sa-add">${svg(I.plus,16)} Add another item</button>
       <div class="field" style="margin-top:10px"><label>Note</label><input id="sa-note" placeholder="optional details"></div>
       <div id="sa-sum" class="banner info" style="margin:0"></div></section>`,
-    `<button class="btn" data-close>Cancel</button><button class="btn primary" id="sa-go">${svg(I.check,16)} ${saCanApprove()?'Apply adjustments':'Send for approval'}</button>`,'full form');
+    `<button class="btn" data-close>Cancel</button><button class="btn primary" id="sa-go">${svg(I.check,16)} ${ROLE==='super_admin'?'Apply adjustments':'Send for approval'}</button>`,'full form');
   const $=id=>document.getElementById(id);
   const lc=()=>$('sa-loc').value;const oh=id=>id?onHand(lc(),id):0;
   const st='width:100%;padding:7px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink)';
@@ -3499,6 +3607,7 @@ function openStockAdj(kind,pre){
     sum();};
   const valid=()=>rows.filter(r=>K==='move'?(r.from&&r.to&&+r.qf>0&&+r.ratio>0):(r.item&&+r.d>0));
   const sum=()=>{const v=valid();$('sa-sum').innerHTML=`${svg(I.info,16)}<div>${v.length?`<b>${v.length}</b> adjustment${v.length===1?'':'s'} ready at ${esc(loc(lc()).name)}${rows.length>v.length?` · ${rows.length-v.length} line(s) incomplete (skipped)`:''}.`:'Choose the item(s) and quantities.'}${saCanApprove()?'':' Each line is sent for approval.'}</div>`;};
+  document.querySelectorAll('[data-sawo]').forEach(b=>b.onclick=()=>{const L=($('sa-loc')||{}).value;closeOverlay();newAdjustRequest(b.dataset.sawo,L);});
   document.querySelectorAll('[data-sak]').forEach(b=>b.onclick=()=>{if(b.dataset.sak===K)return;K=b.dataset.sak;document.querySelectorAll('[data-sak]').forEach(x=>x.classList.toggle('on',x===b));$('sa-reason').value='';rows=[blank()];draw();});
   $('sa-loc').addEventListener('change',draw);
   $('sa-add').onclick=()=>{rows.push(blank());draw();const ss=document.querySelectorAll('select[data-saf="'+(K==='move'?'from':'item')+'"]');if(ss.length)ss[ss.length-1].focus();};
@@ -3788,7 +3897,7 @@ function renderView(){
   document.getElementById('pageSub').textContent=PAGE[route][1];
   const v=document.getElementById('view');
   {const r0=route;setTimeout(()=>pageFilterInit(v,r0),80);setTimeout(()=>pageFilterInit(v,r0),1500);}
-  ({dashboard:vDash,reports:vReports,stockstatus:vStockStatus,insights:v=>{perfTab='insights';vPerf(v);},perf:vPerf,transfers:vTransfers,orders:vOrders,stocktake:vStock,adjustments:vAdjustments,freight:vFreight,receipts:vReceipts,expiry:vExpiry,sales:vSales,invoices:v=>{salesTab='invoice';route='sales';vSales(v);},catalog:vCatalog,labels:vLabels,cash:vCash,online:vOnline,stockadj:vStockAdj,mfg:vMfg,warehouse:vWarehouse,suppliers:vSuppliers,locations:vLocations,users:vUsers,audit:vAudit,settings:vSettings}[route]||vDash)(v);
+  ({dashboard:vDash,reports:vReports,stockstatus:vStockStatus,insights:v=>{perfTab='insights';vPerf(v);},perf:vPerf,transfers:vTransfers,orders:vOrders,stocktake:vStock,adjustments:v=>{saTab='writeoff';route='stockadj';vStockAdj(v);},freight:vFreight,receipts:vReceipts,expiry:vExpiry,sales:vSales,invoices:v=>{salesTab='invoice';route='sales';vSales(v);},catalog:vCatalog,labels:vLabels,cash:vCash,online:vOnline,stockadj:vStockAdj,mfg:vMfg,warehouse:vWarehouse,suppliers:vSuppliers,locations:vLocations,users:vUsers,audit:vAudit,settings:vSettings}[route]||vDash)(v);
 }
 const PF_Q={};
 function pageFilterInit(v,r){if(!v||!document.body.contains(v)||route!==r)return;if(document.getElementById('pf-bar'))return;
@@ -4269,7 +4378,7 @@ window.addEventListener('beforeprint',()=>{ if(route!=='reports')return; _prePri
 window.addEventListener('afterprint',()=>{ if(route!=='reports')return; if(_prePrintTheme)document.documentElement.setAttribute('data-theme',_prePrintTheme);else document.documentElement.removeAttribute('data-theme'); try{destroyCharts();renderReportCharts(reportData());}catch(e){} });
 
 /* Transfers */
-let trFilter='all',trSearch='',trTab='open';
+let trFilter='all',trSearch='',trTab='open',trShowN=100,_trQT=null;
 const TR_DONE=['received','completed'],TR_CANC=['cancelled'];
 const trTabOf=t=>TR_DONE.includes(t.status)?'completed':TR_CANC.includes(t.status)?'cancelled':'open';
 function trTabsHtml(){const vis=S.transfers.filter(canSee);const n=k=>vis.filter(t=>trTabOf(t)===k).length;
@@ -4326,9 +4435,9 @@ function vTransfers(v){
     ${trTab==='open'?`<select class="filter" id="f"><option value="all">All open</option><option value="draft">Draft (saved)</option><option value="approved">Approved – to pack</option><option value="picked">Packed – waiting for freight</option><option value="in_transit">In transit</option><option value="partially_received">Partly received</option><option value="__bo">Back orders</option></select>`:''}
     <div class="spacer"></div><details class="ssmp pf-pick" style="position:relative;display:inline-block"><summary class="btn" style="list-style:none">More ▾</summary><div class="pf-pick-pop" style="display:flex;flex-direction:column;gap:6px;min-width:240px;padding:10px"><button class="btn" id="tr-short">${svg(I.alert,16)} Requested but not in stock</button>${hasX('catalog.edit')?`<button class="btn" id="tr-excl">${svg(I.catalog,16)} Non-stock categories</button>`:''}${can('transfer.create')?`<button class="btn" id="tr-tpl">${svg(I.receipt,16)} Download template</button><button class="btn" id="tr-upl">${svg(I.box,16)} Upload filled</button><input type="file" id="tr-uplf" accept=".csv,text/csv,.xlsx,.xls" hidden>`:''}</div></details>${can('transfer.create')?`${qtCan()?`<button class="btn" data-act="quick-transfer" title="Send stock to another centre straight away — no approval step">${svg(I.transfer,16)} Direct transfer (no approval)</button>`:''}<button class="btn primary" data-act="new-transfer">${svg(I.plus,16)} Request stock</button>`:`<span class="lock">${svg(I.lock,14)} View only</span>`}</div><div id="list"></div>`;
   document.getElementById('tr-short').onclick=openShortReport;{const a=document.getElementById('tr-tpl'),b=document.getElementById('tr-upl'),c=document.getElementById('tr-uplf');if(a)a.onclick=tfTemplateMain;if(b&&c){b.onclick=()=>c.click();c.onchange=e=>{const f=e.target.files[0];e.target.value='';tfUploadMain(f);};}}{const xe=document.getElementById('tr-excl');if(xe)xe.onclick=openTfExcluded;}
-  v.querySelectorAll('[data-trtab]').forEach(b=>b.onclick=()=>{trTab=b.dataset.trtab;trFilter='all';vTransfers(v);});
-  {const fe=document.getElementById('f');if(fe){fe.value=[...fe.options].some(o=>o.value===trFilter)?trFilter:'all';fe.onchange=e=>{trFilter=e.target.value;trList();};}}
-  document.getElementById('q').oninput=e=>{trSearch=e.target.value;trList();};
+  v.querySelectorAll('[data-trtab]').forEach(b=>b.onclick=()=>{trTab=b.dataset.trtab;trFilter='all';trShowN=100;vTransfers(v);});
+  {const fe=document.getElementById('f');if(fe){fe.value=[...fe.options].some(o=>o.value===trFilter)?trFilter:'all';fe.onchange=e=>{trFilter=e.target.value;trShowN=100;trList();};}}
+  document.getElementById('q').oninput=e=>{trSearch=e.target.value;trShowN=100;clearTimeout(_trQT);_trQT=setTimeout(trList,160);};
   trList();
 }
 function trList(){
@@ -4340,8 +4449,10 @@ function trList(){
   {const ids=new Set(list.map(t=>t.id));const kids={};list.forEach(t=>{if(t.backorder_of&&ids.has(t.backorder_of))(kids[t.backorder_of]=kids[t.backorder_of]||[]).push(t);});
     const out=[];const put=(t,d)=>{out.push(Object.assign(Object.create(t),{_depth:d}));(kids[t.id]||[]).forEach(k=>put(k,d+1));};
     list.filter(t=>!(t.backorder_of&&ids.has(t.backorder_of))).forEach(t=>put(t,0));list=out;}
-  const el=document.getElementById('list');
-  el.innerHTML=list.length?`<div class="tablewrap"><table><thead><tr><th>Transfer</th><th>Route</th><th>Status</th><th class="num">Value</th><th class="num">Transit</th><th>By</th></tr></thead><tbody>${list.map(t=>`<tr class="clickable" data-tr="${t.id}"${t._depth?' style="background:var(--surface-2)"':''}><td style="${t._depth?'padding-left:'+(14+t._depth*18)+'px':''}">${t._depth?'<span style="color:var(--faint)">↳ </span>':''}<span class="mono">${t.code}</span>${t.backorder_of?' <span class="tag" style="color:var(--warn)">Back order</span>':''}</td><td>${loc(t.from_location).code} ${svg(I.arrow,13)} ${loc(t.to_location).code}</td><td>${sPillT(t)}</td><td class="num tnum">${money(trValue(t))}</td><td class="num tnum" style="color:${trTransit(t)>0?'var(--transit)':'var(--faint)'}">${trTransit(t)>0?money(trTransit(t)):'—'}</td><td style="font-size:12.5px">${esc(pname(t.created_by))}</td></tr>`).join('')}</tbody></table></div>`:`<div class="card empty">${svg(I.transfer,38)}<div>${trTab==='completed'?'No completed transfers'+(q?' match':' yet')+'.':trTab==='cancelled'?'No cancelled transfers'+(q?' match':'')+'.':'No open transfers match.'}</div></div>`;
+  const el=document.getElementById('list');if(!el)return;
+  const total=list.length;if(total>trShowN){let n=trShowN;while(n<total&&list[n]._depth)n++;list=list.slice(0,n);}
+  el.innerHTML=list.length?`<div class="tablewrap"><table><thead><tr><th>Transfer</th><th>Route</th><th>Status</th><th class="num">Value</th><th class="num">Transit</th><th>By</th></tr></thead><tbody>${list.map(t=>`<tr class="clickable" data-tr="${t.id}"${t._depth?' style="background:var(--surface-2)"':''}><td style="${t._depth?'padding-left:'+(14+t._depth*18)+'px':''}">${t._depth?'<span style="color:var(--faint)">↳ </span>':''}<span class="mono">${t.code}</span>${t.backorder_of?' <span class="tag" style="color:var(--warn)">Back order</span>':''}</td><td>${loc(t.from_location).code} ${svg(I.arrow,13)} ${loc(t.to_location).code}</td><td>${sPillT(t)}</td><td class="num tnum">${money(trValue(t))}</td><td class="num tnum" style="color:${trTransit(t)>0?'var(--transit)':'var(--faint)'}">${trTransit(t)>0?money(trTransit(t)):'—'}</td><td style="font-size:12.5px">${esc(pname(t.created_by))}</td></tr>`).join('')}</tbody></table></div>${total>list.length?`<div style="text-align:center;margin:12px 0"><button class="btn" id="tr-more">Show more (${total-list.length} older)</button></div>`:''}`:`<div class="card empty">${svg(I.transfer,38)}<div>${trTab==='completed'?'No completed transfers'+(q?' match':' yet')+'.':trTab==='cancelled'?'No cancelled transfers'+(q?' match':'')+'.':'No open transfers match.'}</div></div>`;
+  const mb=document.getElementById('tr-more');if(mb)mb.onclick=()=>{trShowN+=200;trList();};
 }
 async function openTransfer(id){
   const t=S.transfers.find(x=>x.id===id);if(!t)return;
@@ -9029,7 +9140,7 @@ function vAdjustments(v){
   const isApprover=natX('adjust.approve');
   v.innerHTML=`<div class="rep-controls">
       <div class="banner info" style="flex:1;margin:0">${svg(I.alert,17)}<div>Report <b>damaged</b> or <b>expired</b> stock. A request reserves the quantity (it can’t be transferred) and needs ${isApprover?'approval by a National/Super Admin (you can approve here)':'National / Super Admin approval'} before stock is removed and pushed to Square.</div></div>
-      <div class="rep-actions no-print"><select class="filter" id="aj-f"><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected/Cancelled</option><option value="all">All</option></select><button class="btn primary" id="aj-new">${svg(I.plus,15)} Report damage/expired</button></div>
+      <div class="rep-actions no-print"><select class="filter" id="aj-f"><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected/Cancelled</option><option value="all">All</option></select><button class="btn primary" id="aj-new">${svg(I.plus,15)} Report damaged / expired</button></div>
     </div><div id="aj-list"></div>`;
   document.getElementById('aj-f').value=ajFilter;document.getElementById('aj-f').onchange=e=>{ajFilter=e.target.value;renderAdjList();};
   document.getElementById('aj-new').onclick=()=>newAdjustRequest();
@@ -9048,7 +9159,7 @@ function renderAdjList(){
   el.querySelectorAll('[data-areq-rv]').forEach(b=>b.onclick=()=>{const r=(S.adjReq||[]).find(x=>x.id===b.dataset.areqRv);if(r)doReverse('reverse_adjustment',r.id,lkind(r.kind).l.toLowerCase()+' write-off '+(r.code||''),[r.location_id],[r.item_id]);});
   el.querySelectorAll('[data-areq-cx]').forEach(b=>b.onclick=()=>{if(confirm('Cancel this request?'))cancelAdjust(b.dataset.areqCx);});
 }
-function newAdjustRequest(){
+function newAdjustRequest(preKind,preLoc){
   const locs=S.locations.filter(l=>(!scoped()||mine(l.id))&&l.active!==false);
   if(!locs.length)return toast('No centre available',true);
   modal('Report damage / expired','Reserve stock for approval',`
@@ -9060,6 +9171,7 @@ function newAdjustRequest(){
     <div class="field"><label>Reason / details</label><textarea id="ar-note" rows="2" placeholder="e.g. packet torn; best-before passed"></textarea></div>
     <div class="banner info">${svg(I.info,17)}<div>The quantity is reserved and sent to National/Super Admin for approval.</div></div>`,
     `<button class="btn" data-close>Cancel</button><button class="btn primary" id="go">Submit request</button>`);
+  {const lp=preLoc&&locs.find(l=>l.id===preLoc)?preLoc:(locs.find(l=>l.id===HOME)||{}).id;if(lp)document.getElementById('ar-loc').value=lp;if(preKind==='damage'||preKind==='expire')document.getElementById('ar-kind').value=preKind;}
   const arItem=()=>{const raw=document.getElementById('ar-item').value.trim();let itemId=null;
     const opt=[...document.querySelectorAll('#ar-items option')].find(o=>o.value===raw);if(opt)itemId=opt.dataset.id;
     if(!itemId&&raw){const low=raw.toLowerCase();const f=S.items.find(i=>((i.name+' — '+(i.sku||'')).toLowerCase()===low)||(i.sku||'').toLowerCase()===low||i.name.toLowerCase()===low);if(f)itemId=f.id;}
@@ -10999,6 +11111,7 @@ document.getElementById('hamburger').onclick=()=>toggleSidebar(true);
   document.getElementById('nav').addEventListener('click',e=>{
     const st=e.target.closest('[data-navfav]');
     if(st){e.preventDefault();e.stopPropagation();navToggleFav(st.dataset.navfav);return;}
+    const ar=e.target.closest('[data-navarea]');if(ar){e.preventDefault();navSetArea(ar.dataset.navarea,true);return;}
     const g=e.target.closest('[data-navgrp]');if(!g)return;
     if(app.classList.contains('rail'))return;
     const k=g.dataset.navgrp;NAVUI.closed[k]=!g.parentElement.classList.contains('closed');navSaveClosed();
