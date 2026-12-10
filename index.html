@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.10-1';
+const APP_VERSION='2026.12.10-2';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -10081,7 +10081,7 @@ function newInvoice(inv){
   const applyCustTerms=c=>{const code=custTerms(c);termsSet('in',code);tsrc.textContent=c&&c.id?(code?'(from the customer file)':'(customer has no terms — default used)'):'';reDue();};
   if(inv){termsSet('in',inv.payment_terms||'');tsrc.textContent=inv.payment_terms?'':'';}
   else{const c0=invCustomers.find(x=>x.id===document.getElementById('in-cust').value);if(c0)applyCustTerms(c0);}
-  document.getElementById('in-cust').onchange=e=>{const c=invCustomers.find(x=>x.id===e.target.value);if(c){setBill(c);cw.style.display='none';}else{setBill({});cw.style.display='flex';}applyCustTerms(c||null);};
+  document.getElementById('in-cust').onchange=e=>{const c=invCustomers.find(x=>x.id===e.target.value);if(c){setBill(c);cw.style.display='none';}else{setBill({});cw.style.display='flex';}applyCustTerms(c||null);try{if(invLines.some(l=>l.item))invRenderLines();}catch(_){}};
   if(inv&&inv.customer_id)cw.style.display='none';
   document.getElementById('in-date').addEventListener('change',()=>{invLines.forEach((l,ix)=>invApplyDeal(ix));invRenderLines();invRecalc();});document.getElementById('in-add').onclick=()=>{invLines.push({item:'',desc:'',qty:1,price:0,free:0});invRenderLines();invRecalc();focusNewLine('in-lines');};
   document.getElementById('in-draft').onclick=()=>saveInvoice(false);
@@ -10090,15 +10090,33 @@ function newInvoice(inv){
   document.getElementById('in-issue').onclick=()=>saveInvoice(true);
   invRenderLines();invRecalc();
 }
+
+/* PRICE FROM THE LAST INVOICE: this customer's last price per box for the item, else the last price charged to anyone,
+   else the Square price × packets per box */
+function invLastPrice(itemId,custId){if(!itemId)return null;const src=(invList&&invList.length?invList:(S.invoices||[]));let best=null,bestAny=null;
+  src.forEach(inv=>{if(inv.status==='void'||inv.id===invEditId)return;const d=String(inv.issue_date||inv.created_at||'');
+    (inv.lines||[]).forEach(l=>{if(l.item_id!==itemId||l.is_free||!(+l.unit_price>0))return;const r={price:+l.unit_price,code:inv.code,date:inv.issue_date||inv.created_at,d,same:!!custId&&inv.customer_id===custId};
+      if(r.same&&(!best||d>best.d))best=r;if(!bestAny||d>bestAny.d)bestAny=r;});});
+  return best||bestAny;}
+function invDefaultPrice(itemId){const it=item(itemId);const lp=invLastPrice(itemId,(document.getElementById('in-cust')||{}).value||'');
+  return lp?{price:lp.price,src:lp}:{price:Math.round((it.price||0)*ppc(it)*100)/100,src:null};}
+function invPriceNote(l){if(!l.item)return '';const lp=invLastPrice(l.item,(document.getElementById('in-cust')||{}).value||'');
+  if(!lp)return `<span style="color:var(--faint)">No earlier invoice for this item — price from Square</span>`;
+  const diff=l.price&&Math.abs(+l.price-lp.price)>0.004;
+  return `<span style="color:var(--muted)">Last invoiced ${money(lp.price)}/box ex GST on <b>${esc(lp.code||'')}</b> (${fmtDate(lp.date)})${lp.same?' to this customer':' to another customer'}</span>${diff?` <button type="button" class="btn sm" data-iluselast="${l.item}" style="padding:0 7px">Use ${money(lp.price)}</button>`:''}`;}
+/* packets / bottles in each box — shown under the item on the invoice */
+function packUnit(it){return /\b(drink|juice|water|soda|cola|lassi|milk|beverage|bottle|btl|ml|ltr|litre|liter|syrup|sharbat|oil|sauce|vinegar)\b|\d\s?(ml|l)\b/i.test(((it&&it.name)||'')+' '+((it&&it.category)||''))?'bottles':'packets';}
+function packText(l){if(!l.item_id)return '';const it=item(l.item_id);const p=ppc(it);if(!p)return '';return `${p} ${packUnit(it)} per box · ${(+l.qty||0)*p} ${packUnit(it)}`;}
 function invRenderLines(){
   const io=S.items.filter(i=>i.active!==false&&hasPpc(i)).map(i=>`<option value="${i.id}" data-c="${esc(i.sku||'')}" data-n="${esc(i.name)}">${esc(i.sku||'')} — ${esc(i.name)}</option>`).join('');
   const ed=document.getElementById('in-lines');
-  ed.innerHTML=invLines.map((l,ix)=>`<div class="linerow cols-inv"><select data-ili="${ix}"><option value="">Custom / free text…</option>${io}</select><input type="number" min="0" step="1" value="${l.qty}" data-ilq="${ix}" title="Boxes charged"><input type="number" min="0" step="1" value="${l.free||''}" placeholder="0" data-ilf="${ix}" title="Free boxes (FOC) — delivered at $0"><input type="number" min="0" step="0.01" value="${l.price?+(+l.price).toFixed(4):''}" placeholder="$ ex GST" title="Price per box (ex GST)" data-ilp="${ix}"><input type="number" min="0" step="0.01" value="${l.price?invIncl(l.price):''}" placeholder="$ incl GST" title="Price per box (incl. GST) — type this and the ex-GST price is worked out" data-ilg="${ix}"><div class="ltot" data-ilt="${ix}">${money((l.qty||0)*(l.price||0))}</div><button class="rm" data-ilr="${ix}">${svg(I.x,15)}</button>${l.item?'':`<input placeholder="Description" data-ild="${ix}" value="${esc(l.desc||'')}" style="grid-column:1 / -1">`}<div class="inv-dealnote" data-iln="${ix}">${invDealNote(ix)}</div></div>`).join('');
+  ed.innerHTML=invLines.map((l,ix)=>`<div class="linerow cols-inv"><select data-ili="${ix}"><option value="">Custom / free text…</option>${io}</select><input type="number" min="0" step="1" value="${l.qty}" data-ilq="${ix}" title="Boxes charged"><input type="number" min="0" step="1" value="${l.free||''}" placeholder="0" data-ilf="${ix}" title="Free boxes (FOC) — delivered at $0"><input type="number" min="0" step="0.01" value="${l.price?+(+l.price).toFixed(4):''}" placeholder="$ ex GST" title="Price per box (ex GST)" data-ilp="${ix}"><input type="number" min="0" step="0.01" value="${l.price?invIncl(l.price):''}" placeholder="$ incl GST" title="Price per box (incl. GST) — type this and the ex-GST price is worked out" data-ilg="${ix}"><div class="ltot" data-ilt="${ix}">${money((l.qty||0)*(l.price||0))}</div><button class="rm" data-ilr="${ix}">${svg(I.x,15)}</button>${l.item?'':`<input placeholder="Description" data-ild="${ix}" value="${esc(l.desc||'')}" style="grid-column:1 / -1">`}<div class="inv-dealnote" data-iln="${ix}">${invDealNote(ix)}</div>${l.item?`<div class="inv-dealnote" style="font-size:11.5px">${ppc(item(l.item))?`<b>${ppc(item(l.item))} ${packUnit(item(l.item))}/box</b> · `:''}${invPriceNote(l)}</div>`:''}</div>`).join('');
   invLines.forEach((l,ix)=>{if(l.item){const s=ed.querySelector(`[data-ili="${ix}"]`);if(s)s.value=l.item;}});
-  ed.querySelectorAll('[data-ili]').forEach(s=>s.onchange=e=>{const ix=+e.target.dataset.ili;invLines[ix].item=e.target.value;if(e.target.value){const it=item(e.target.value);invLines[ix].desc=it.name;if(!invLines[ix].price)invLines[ix].price=Math.round((it.price||0)*ppc(it)*100)/100;}invLines[ix].freeManual=false;invApplyDeal(ix);invRenderLines();invRecalc();});
+  ed.querySelectorAll('[data-ili]').forEach(s=>s.onchange=e=>{const ix=+e.target.dataset.ili;invLines[ix].item=e.target.value;if(e.target.value){const it=item(e.target.value);invLines[ix].desc=it.name;invLines[ix].price=invDefaultPrice(e.target.value).price;}invLines[ix].freeManual=false;invApplyDeal(ix);invRenderLines();invRecalc();});
   ed.querySelectorAll('[data-ilq]').forEach(s=>s.oninput=e=>{const ix=+e.target.dataset.ilq;invLines[ix].qty=Math.max(0,+e.target.value||0);invApplyDeal(ix);invFreeShow(ix);invRecalc();lineTot(ix);});
   ed.querySelectorAll('[data-ilf]').forEach(s=>s.oninput=e=>{const ix=+e.target.dataset.ilf;const v=Math.max(0,Math.floor(+e.target.value||0));const l=invLines[ix];l.free=v;l.freeManual=true;l.deal=v>0?'FOC':'';const n=ed.querySelector(`[data-iln="${ix}"]`);if(n)n.innerHTML=invDealNote(ix);invRecalc();});
-  ed.onclick=e=>{const a=e.target.closest('[data-ilauto]');if(!a)return;const ix=+a.dataset.ilauto;invLines[ix].freeManual=false;invApplyDeal(ix);invFreeShow(ix);invRecalc();};
+  ed.onclick=e=>{const u=e.target.closest('[data-iluselast]');if(u){const row=[...ed.querySelectorAll('.linerow')].indexOf(u.closest('.linerow'));const lp=invLastPrice(u.dataset.iluselast,(document.getElementById('in-cust')||{}).value||'');if(row>=0&&lp){invLines[row].price=lp.price;invRenderLines();invRecalc();}return;}
+    const a=e.target.closest('[data-ilauto]');if(!a)return;const ix=+a.dataset.ilauto;invLines[ix].freeManual=false;invApplyDeal(ix);invFreeShow(ix);invRecalc();};
   ed.querySelectorAll('[data-ilp]').forEach(s=>s.oninput=e=>{const ix=+e.target.dataset.ilp;invLines[ix].price=Math.max(0,+e.target.value||0);const g=ed.querySelector(`[data-ilg="${ix}"]`);if(g)g.value=invLines[ix].price?invIncl(invLines[ix].price):'';invRecalc();lineTot(ix);});
   // incl.-GST price: stored as the ex-GST price (to 6 decimals so the invoice total comes back to the price typed)
   ed.querySelectorAll('[data-ilg]').forEach(s=>s.oninput=e=>{const ix=+e.target.dataset.ilg;const inc=Math.max(0,+e.target.value||0);invLines[ix].price=Math.round(inc/(1+invRate()/100)*1e6)/1e6;const x=ed.querySelector(`[data-ilp="${ix}"]`);if(x)x.value=invLines[ix].price?+invLines[ix].price.toFixed(4):'';invRecalc();lineTot(ix);});
@@ -10123,7 +10141,7 @@ function invDealNote(ix){const l=invLines[ix];if(!l)return '';const dEl=document
   if(l.dealHint)return `Deal available: <b style="color:inherit">${esc(l.dealHint.name)}</b> (buy ${+l.dealHint.deal.buy_qty}, get ${+l.dealHint.deal.free_qty} free)`;
   return '';}
 const invSortedLines=inv=>(inv.lines||[]).slice().sort((a,b)=>(a.pos==null?1e9:a.pos)-(b.pos==null?1e9:b.pos));
-const invLineName=l=>esc(l.description||(l.item_id?item(l.item_id).name:'—'))+(l.is_free?` <span style="font-size:11px;font-weight:700;color:#1a7f4b">FREE${l.deal_name&&l.deal_name!=='FOC'?' · '+esc(l.deal_name):' (FOC)'}</span>`:'');
+const invLineName=l=>esc(l.description||(l.item_id?item(l.item_id).name:'—'))+(packText(l)?`<div style="font-size:11px;color:#666;font-weight:400">${packText(l)}</div>`:'')+(l.is_free?` <span style="font-size:11px;font-weight:700;color:#1a7f4b">FREE${l.deal_name&&l.deal_name!=='FOC'?' · '+esc(l.deal_name):' (FOC)'}</span>`:'');
 function openDeals(){
   const cats=[...new Set(S.items.map(i=>String(i.category||'').trim()).filter(Boolean))].sort();
   const draw=()=>{const box=document.getElementById('dl-list');if(!box)return;const td=today();
