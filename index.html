@@ -30,7 +30,7 @@
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
-const APP_VERSION='2026.12.10-9';
+const APP_VERSION='2026.12.10-11';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -2329,8 +2329,8 @@ function piData(){const from=piRange().toISOString();const dests=poLocs().map(l=
   const sup={};inPer.forEach(o=>{const k=o.supplier_id||'—';const s=sup[k]=sup[k]||{id:k,n:0,spend:0,lead:[],ontime:0,timed:0,ord:0,rec:0,disc:0,last:'',open:0,openV:0};
     s.n++;s.spend+=spendOf(o);if(String(o.created_at)>s.last)s.last=String(o.created_at);
     if(o.status==='received'&&o.received_at){s.lead.push(days(o.created_at,o.received_at));if(o.expected_on){s.timed++;if(String(o.received_at).slice(0,10)<=o.expected_on)s.ontime++;}
-      (o.lines||[]).forEach(l=>{if(!catOk(item(l.item_id))||l.added_on_receipt)return;s.ord+=(+l.qty||0);s.rec+=Math.min(+l.qty||0,recvQty(o,l.item_id));});}
-    (o.lines||[]).forEach(l=>{if(l.supplier_qty!=null&&+l.supplier_qty!==+l.qty)s.disc++;});
+      (o.lines||[]).forEach(l=>{if(!catOk(item(l.item_id))||l.added_on_receipt)return;const oq=poOrdQ(l);s.ord+=oq;s.rec+=Math.min(oq,recvQty(o,l.item_id));});}
+    (o.lines||[]).forEach(l=>{if(l.supplier_qty!=null&&+l.supplier_qty!==poOrdQ(l))s.disc++;});
     if(o.status==='placed'||o.status==='shipped'){s.open++;s.openV+=spendOf(o);}});
   const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
   const scores=Object.values(sup).map(s=>({...s,sup:supplier(s.id),avgLead:avg(s.lead),onTime:s.timed?s.ontime/s.timed:null,fill:s.ord?s.rec/s.ord:null})).sort((a,b)=>b.spend-a.spend);
@@ -2361,10 +2361,52 @@ function piData(){const from=piRange().toISOString();const dests=poLocs().map(l=
   const late=openPO.filter(o=>o.expected_on&&o.expected_on<today());
   return {inPer,POs,scores,months,bySupMonth,byCat,byItem,priceCh,buy,over,spend,openPO,openV:openPO.reduce((a,o)=>a+spendOf(o),0),late,
     avgLead:avg(allLead),onTime:tt?to/tt:null,fill:ord?rec/ord:null,disc:scores.reduce((a,s)=>a+s.disc,0),buyV:buy.reduce((a,b)=>a+b.cost,0),urgent:buy.filter(b=>b.urgent).length};}
+
+/* SHORT SUPPLY / SHORT RECEIVED (Reports → Purchases → Short supply)
+   short supplied = the supplier sent fewer boxes than we ordered (ordered_qty vs their quantity)
+   short received = fewer boxes arrived than the PO said were coming (PO quantity vs goods received on that PO) */
+function poOrdQ(l){return +(l.ordered_qty!=null?l.ordered_qty:l.qty)||0;}
+function piShortData(){const from=piRange().toISOString();
+  const recvBy={};(S.receipts||[]).forEach(r=>{if(r.reference)(recvBy[r.reference]=recvBy[r.reference]||[]).push(r);});
+  const catOk=it=>!PI.cat||(it.category||'')===PI.cat;
+  const rows=[];
+  (S.orders||[]).filter(o=>o.status!=='cancelled'&&(!scoped()||mine(o.location_id))&&(!PI.dest||o.location_id===PI.dest)&&(!PI.sup||o.supplier_id===PI.sup)).forEach(o=>{
+    const rcv=recvBy[o.code]||[];const rq=id=>rcv.reduce((a,r)=>a+(r.lines||[]).filter(x=>x.item_id===id).reduce((b,x)=>b+(+x.qty||0),0),0);
+    const received=o.status==='received';
+    (o.lines||[]).forEach(l=>{if(l.added_on_receipt)return;const it=item(l.item_id);if(!catOk(it))return;
+      const ord=poOrdQ(l);const sent=l.supplier_qty!=null?+l.supplier_qty:(l.ordered_qty!=null?+l.qty:null);
+      const ss=sent!=null?Math.max(0,ord-sent):0;const ssOn=o.supplier_shipped_on||o.supplier_updated_at||o.created_at;
+      const expect=+l.qty||0;const got=received?rq(l.item_id):null;const sr=received?Math.max(0,expect-got):0;
+      if(!(ss>0||sr>0))return;
+      const when=sr>0?(o.received_at||ssOn):ssOn;if(String(when||'')<from)return;
+      const cost=+l.unit_cost||0;
+      rows.push({o,l,it,ord,sent,expect,got,ss,sr,ssOn,srOn:o.received_at,ssV:ss*cost,srV:sr*cost});});});
+  rows.sort((a,b)=>String(b.srOn||b.ssOn).localeCompare(String(a.srOn||a.ssOn)));
+  const byItem={},bySup={};rows.forEach(r=>{const k=r.it.id;const a=byItem[k]=byItem[k]||{it:r.it,n:0,ss:0,sr:0,v:0,pos:new Set(),sups:new Set(),last:''};a.n++;a.ss+=r.ss;a.sr+=r.sr;a.v+=r.ssV+r.srV;a.pos.add(r.o.code);a.sups.add(r.o.supplier_id);const w=String(r.srOn||r.ssOn||'');if(w>a.last)a.last=w;
+    const s=bySup[r.o.supplier_id]=bySup[r.o.supplier_id]||{sup:supplier(r.o.supplier_id),ssL:0,srL:0,ss:0,sr:0,v:0,pos:new Set()};if(r.ss)s.ssL++;if(r.sr)s.srL++;s.ss+=r.ss;s.sr+=r.sr;s.v+=r.ssV+r.srV;s.pos.add(r.o.code);});
+  return {rows,items:Object.values(byItem).sort((a,b)=>b.v-a.v||b.n-a.n),sups:Object.values(bySup).sort((a,b)=>b.v-a.v),
+    ssN:rows.filter(r=>r.ss).length,srN:rows.filter(r=>r.sr).length,ssV:rows.reduce((a,r)=>a+r.ssV,0),srV:rows.reduce((a,r)=>a+r.srV,0)};}
+function piShortHtml(){const X=piShortData();const bx=(pk,it)=>ppc(it)?Math.round(pk/ppc(it)*10)/10:pk;
+  const t=(lbl,val,meta,cls)=>`<div class="tile ${cls||''}"><div class="lbl">${lbl}</div><div class="val tnum" style="font-size:22px">${val}</div><div class="meta">${meta}</div></div>`;
+  const tbl=(head,rows,empty)=>rows.length?`<div class="tablewrap"><table><thead><tr>${head.map(h=>`<th${/^num:/.test(h)?' class="num"':''}>${h.replace(/^num:/,'')}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`:`<div class="card empty">${svg(I.check,30)}<div>${empty}</div></div>`;
+  return `<div class="banner info" style="margin-bottom:10px">${svg(I.info,17)}<div><b>Short supplied</b> = the supplier sent fewer boxes than we ordered. <b>Short received</b> = fewer boxes arrived than the purchase order said were coming. Values at the PO cost.</div></div>
+    <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">${t('Short supplied',X.ssN+' line'+(X.ssN===1?'':'s'),money0(X.ssV)+' not sent',X.ssN?'crit':'')}${t('Short received',X.srN+' line'+(X.srN===1?'':'s'),money0(X.srV)+' missing on arrival',X.srN?'crit':'')}${t('Items affected',X.items.length,X.sups.length+' supplier'+(X.sups.length===1?'':'s'))}</div>
+    <div style="display:flex;gap:8px;align-items:center;margin:6px 0 8px"><h3 style="margin:0;font-size:14px">Most short items</h3><div class="spacer"></div><button class="btn sm" id="pi-shortxls">${svg(I.receipt,14)} Excel</button></div>
+    ${tbl(['Item','num:Times short','num:Short supplied (bx)','num:Short received (bx)','num:Value','Purchase orders','Last'],X.items.slice(0,50).map(a=>`<tr class="clickable" data-itm="${a.it.id}"><td><span class="icode">${esc(a.it.sku||'')}</span>${esc(a.it.name)}</td><td class="num tnum"><b>${a.n}</b></td><td class="num tnum">${a.ss?bx(a.ss,a.it):'—'}</td><td class="num tnum">${a.sr?bx(a.sr,a.it):'—'}</td><td class="num tnum">${money0(a.v)}</td><td style="font-size:12px">${[...a.pos].slice(0,6).map(c=>`<a href="#" class="doclink">${esc(c)}</a>`).join(', ')}${a.pos.size>6?' …':''}</td><td style="font-size:12px">${fmtDate(a.last)}</td></tr>`),'Nothing was short in this period.')}
+    <h3 style="margin:16px 0 8px;font-size:14px">By supplier</h3>
+    ${tbl(['Supplier','num:Lines short supplied','num:Lines short received','num:Value','num:Purchase orders'],X.sups.map(s=>`<tr><td><b>${esc(s.sup.name)}</b></td><td class="num tnum">${s.ssL||'—'}</td><td class="num tnum">${s.srL||'—'}</td><td class="num tnum">${money0(s.v)}</td><td class="num tnum">${s.pos.size}</td></tr>`),'Nothing was short in this period.')}
+    <h3 style="margin:16px 0 8px;font-size:14px">Every short line</h3>
+    ${tbl(['PO','Supplier','Item','num:Ordered (bx)','num:Supplier sent (bx)','num:Received (bx)','num:Short supplied','num:Short received','num:Value','Short supplied on','Received on'],X.rows.slice(0,500).map(r=>`<tr><td><a href="#" class="doclink mono">${esc(r.o.code)}</a></td><td>${esc(supplier(r.o.supplier_id).name)}</td><td><span class="icode">${esc(r.it.sku||'')}</span>${esc(r.it.name)}</td><td class="num tnum">${bx(r.ord,r.it)}</td><td class="num tnum">${r.sent==null?'—':bx(r.sent,r.it)}</td><td class="num tnum">${r.got==null?'<span style="color:var(--faint)">not yet</span>':bx(r.got,r.it)}</td><td class="num tnum" style="${r.ss?'color:var(--crit);font-weight:700':''}">${r.ss?bx(r.ss,r.it):'—'}</td><td class="num tnum" style="${r.sr?'color:var(--crit);font-weight:700':''}">${r.sr?bx(r.sr,r.it):'—'}</td><td class="num tnum">${money0(r.ssV+r.srV)}</td><td style="font-size:12px">${r.ss?fmtDate(r.ssOn):'—'}</td><td style="font-size:12px">${r.sr?fmtDate(r.srOn):(r.o.received_at?fmtDate(r.o.received_at):'—')}</td></tr>`),'Nothing was short in this period.')}`;}
+function piShortExcel(){if(!window.XLSX)return toast('Spreadsheet library still loading',true);const X=piShortData();const bx=(pk,it)=>ppc(it)?Math.round(pk/ppc(it)*100)/100:pk;const wb=XLSX.utils.book_new();const add=(n,a)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a),n);
+  add('Short lines',[['PO','Supplier','Code','Item','Ordered (bx)','Supplier sent (bx)','Received (bx)','Short supplied (bx)','Short received (bx)','Value','Short supplied on','Received on'],...X.rows.map(r=>[r.o.code,supplier(r.o.supplier_id).name,r.it.sku||'',r.it.name,bx(r.ord,r.it),r.sent==null?'':bx(r.sent,r.it),r.got==null?'':bx(r.got,r.it),bx(r.ss,r.it),bx(r.sr,r.it),Math.round(r.ssV+r.srV),r.ss?String(r.ssOn||'').slice(0,10):'',r.o.received_at?String(r.o.received_at).slice(0,10):''])]);
+  add('Most short items',[['Code','Item','Times short','Short supplied (bx)','Short received (bx)','Value','POs'],...X.items.map(a=>[a.it.sku||'',a.it.name,a.n,bx(a.ss,a.it),bx(a.sr,a.it),Math.round(a.v),[...a.pos].join(', ')])]);
+  add('By supplier',[['Supplier','Lines short supplied','Lines short received','Value','POs'],...X.sups.map(s=>[s.sup.name,s.ssL,s.srL,Math.round(s.v),s.pos.size])]);
+  XLSX.writeFile(wb,`short-supply_${today()}.xlsx`);toast('Excel downloaded');}
+
 function vPurch(v,emb){PI.emb=!!emb;if(emb){PI.cat=repCat||'';PI.dest=(repCentre&&poLocs().some(l=>l.id===repCentre))?repCentre:'';}else destroyCharts();const D=piData();const pct=x=>x==null?'—':Math.round(x*100)+'%';const d0=x=>x==null?'—':Math.round(x)+' d';
   const cats=[...new Set((S.items||[]).filter(i=>!nonStock(i)).map(i=>i.category).filter(Boolean))].sort();
   const tile=(lbl,val,meta,cls,tab)=>`<div class="tile ${cls||''}"${tab?` data-pitab="${tab}" style="cursor:pointer"`:''}><div class="lbl">${lbl}</div><div class="val tnum" style="font-size:24px">${val}</div><div class="meta">${meta||''}</div></div>`;
-  const tabs=[['overview','Overview'],['suppliers','Supplier scorecard'],['buy',`Buy now${D.buy.length?' ('+D.buy.length+')':''}`],['prices',`Price changes${D.priceCh.length?' ('+D.priceCh.length+')':''}`],['items','Top items'],['over','Over-ordered']];
+  const tabs=[['overview','Overview'],['suppliers','Supplier scorecard'],['buy',`Buy now${D.buy.length?' ('+D.buy.length+')':''}`],['prices',`Price changes${D.priceCh.length?' ('+D.priceCh.length+')':''}`],['short','Short supply & received'],['items','Top items'],['over','Over-ordered']];
   const upN=D.priceCh.filter(p=>p.ch>0).length,lowFill=D.scores.filter(s=>s.fill!=null&&s.fill<0.95).length;
   v.innerHTML=(emb?`<div class="section-head" style="margin-top:22px"><h2>${svg(I.supplier||I.order,17)} Purchase orders &amp; suppliers</h2></div><div class="rep-controls no-print"><div class="hint" style="flex:1;margin:0">Based on <b>purchase orders raised</b> in the period (by order date, at the ordered quantity) — the “Received value” above counts goods actually received (by receipt date). Uses the period, centre and category chosen at the top.</div><div class="rep-actions"><select class="filter" id="pi-sup"><option value="">All suppliers</option>${S.suppliers.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select><button class="btn" id="pi-xls">${svg(I.receipt,15)} Excel</button></div></div>`:`<div class="rep-controls"><div class="banner info" style="flex:1;margin:0">${svg(I.chart,17)}<div>Purchasing from purchase orders, receipts and sales: what you spend, how suppliers perform, what to order now and where prices moved. Figures ex GST.</div></div>
     <div class="rep-actions no-print"><select class="filter" id="pi-per"><option value="90d">Last 90 days</option><option value="6m">Last 6 months</option><option value="12m">Last 12 months</option><option value="fy">This financial year</option><option value="all">All time</option></select>
@@ -2419,6 +2461,8 @@ function vPurch(v,emb){PI.emb=!!emb;if(emb){PI.cat=repCat||'';PI.dest=(repCentre
     body.querySelectorAll('[data-pipo]').forEach(b=>b.onclick=()=>{const sid=b.dataset.pipo;const L=bySup[sid]||[];const hub=PI.dest||((poLocs().find(l=>l.is_hub)||poLocs()[0])||{}).id;
       newOrder();setTimeout(()=>{const ss=document.getElementById('po-sup');if(ss){ss.value=sid;ss.dispatchEvent(new Event('change'));}const d=document.getElementById('po-loc');if(d&&hub){d.value=hub;d.dispatchEvent(new Event('change'));}
         poLines=L.map(r=>({item:r.it.id,qty:r.pk,cost:+r.it.unit_cost||0}));pEd();pSum();toast(L.length+' item(s) added — check quantities and costs, then place the order');},300);});
+  } else if(PI.tab==='short'){
+    body.innerHTML=piShortHtml();const sx=document.getElementById('pi-shortxls');if(sx)sx.onclick=piShortExcel;
   } else if(PI.tab==='prices'){
     body.innerHTML=tbl(['Item','Supplier','Previous','Latest','num:Change'],D.priceCh.map(p=>`<tr><td><span class="icode">${esc(p.it.sku||'')}</span>${esc(p.it.name)}</td><td>${esc(supplier(p.last.sup).name)}</td><td style="font-size:12.5px">${money(p.prev.cost)}/pkt · ${esc(p.prev.code)} (${fmtDate(p.prev.at)})</td><td style="font-size:12.5px"><b>${money(p.last.cost)}/pkt</b> · ${esc(p.last.code)} (${fmtDate(p.last.at)})</td><td class="num tnum" style="font-weight:700;color:${p.ch>0?'var(--crit)':'var(--good)'}">${p.ch>0?'+':''}${Math.round(p.ch*1000)/10}%</td></tr>`),'No cost changes of 3% or more in this period.');
   } else if(PI.tab==='items'){
@@ -5422,7 +5466,7 @@ function oList(){
   const q=oSearch.toLowerCase();let list=S.orders.filter(o=>(!scoped()||mine(o.location_id))&&oTabOf(o)===oTab);
   if(oTab!=='open'){const ts=o=>String(o.received_at||o.cancelled_at||o.updated_at||o.created_at||'');list=list.slice().sort((a,b)=>ts(b).localeCompare(ts(a)));}
   if(q)list=list.filter(o=>o.code.toLowerCase().winc(q)||supplier(o.supplier_id).name.toLowerCase().winc(q));
-  document.getElementById('list').innerHTML=list.length?`<div class="tablewrap"><table><thead><tr><th>Order</th><th>Supplier</th><th>Into</th><th>Status</th><th>ETA</th><th class="num">Value</th></tr></thead><tbody>${list.map(o=>`<tr class="clickable" data-order="${o.id}"><td><span class="mono">${o.code}</span></td><td>${esc(supplier(o.supplier_id).name)}</td><td>${loc(o.location_id).code}</td><td>${oPill(o.status,o)}${poSupNew(o)?' <span class="pill p-req" title="Open the order to see what the supplier changed">Supplier updated</span>':''}${o.supplier_status&&!['received','cancelled'].includes(o.status)?`<div style="font-size:11px;margin-top:2px">${spPill(o.supplier_status)}${(o.lines||[]).some(l=>l.supplier_qty!=null&&+l.supplier_qty!==+l.qty)?' <span style="color:var(--crit);font-weight:700">· discrepancy</span>':''}</div>`:''}</td><td style="font-size:12.5px;color:${daysUntil(o.expected_on)<0&&o.status!=='received'?'var(--crit)':'var(--muted)'}">${o.status==='received'?'—':fmtDate(o.expected_on)}</td><td class="num tnum">${money(oValue(o))}</td></tr>`).join('')}</tbody></table></div>`:`<div class="card empty">${svg(I.order,38)}<div>${oTab==='completed'?'No received orders'+(q?' match':' yet')+'.':oTab==='cancelled'?'No cancelled orders'+(q?' match':'')+'.':'No open orders'+(q?' match':'')+'.'}</div></div>`;
+  document.getElementById('list').innerHTML=list.length?`<div class="tablewrap"><table><thead><tr><th>Order</th><th>Supplier</th><th>Into</th><th>Status</th><th>ETA</th><th class="num">Value</th></tr></thead><tbody>${list.map(o=>`<tr class="clickable" data-order="${o.id}"><td><span class="mono">${o.code}</span></td><td>${esc(supplier(o.supplier_id).name)}</td><td>${loc(o.location_id).code}</td><td>${oPill(o.status,o)}${poSupNew(o)?' <span class="pill p-req" title="Open the order to see what the supplier changed">Supplier updated</span>':''}${o.supplier_status&&!['received','cancelled'].includes(o.status)?`<div style="font-size:11px;margin-top:2px">${spPill(o.supplier_status)}${(o.lines||[]).some(l=>l.supplier_qty!=null&&+l.supplier_qty!==poOrdQ(l))?' <span style="color:var(--crit);font-weight:700">· discrepancy</span>':''}</div>`:''}</td><td style="font-size:12.5px;color:${daysUntil(o.expected_on)<0&&o.status!=='received'?'var(--crit)':'var(--muted)'}">${o.status==='received'?'—':fmtDate(o.expected_on)}</td><td class="num tnum">${money(oValue(o))}</td></tr>`).join('')}</tbody></table></div>`:`<div class="card empty">${svg(I.order,38)}<div>${oTab==='completed'?'No received orders'+(q?' match':' yet')+'.':oTab==='cancelled'?'No cancelled orders'+(q?' match':'')+'.':'No open orders'+(q?' match':'')+'.'}</div></div>`;
 }
 /* the supplier's use-by dates for a PO (from their invoice / packing slip / email) — offered when receiving */
 function openPoUseBy(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
@@ -5457,7 +5501,7 @@ const poSupNew=o=>!!(o&&o.supplier_updated_at&&(!o.supplier_seen_at||o.supplier_
 function poSupplierUpdatesCount(){return (S.orders||[]).filter(o=>(!scoped()||mine(o.location_id))&&poSupNew(o)&&!['received','cancelled'].includes(o.status)).length;}
 function poSupLink(o){const base=location.origin+location.pathname.replace(/index\.html$/,'').replace(/\/+$/,'');return o.supplier_token?`${base}/?supplier=${o.supplier_token}`:'';}
 function poSupplierPanel(o){if(!('supplier_token' in o))return '';const L=(o.lines||[]).filter(l=>!l.added_on_receipt);
-  const dl=L.filter(l=>l.supplier_qty!=null&&+l.supplier_qty!==+l.qty);const any=o.supplier_updated_at||L.some(l=>l.supplier_qty!=null);
+  const dl=L.filter(l=>l.supplier_qty!=null&&+l.supplier_qty!==poOrdQ(l));const any=o.supplier_updated_at||L.some(l=>l.supplier_qty!=null);
   const bx=(pk,it)=>ppc(it)?Math.round(pk/ppc(it)*100)/100:pk;
   return `<div class="card pad" style="margin-bottom:12px;${poSupNew(o)?'border:2px solid var(--accent)':''}">
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${svg(I.supplier||I.truck,16)} Supplier’s confirmation</b>${spPill(o.supplier_status)}${poSupNew(o)?'<span class="pill p-req">New update</span>':''}<div class="spacer"></div>
@@ -5466,9 +5510,10 @@ function poSupplierPanel(o){if(!('supplier_token' in o))return '';const L=(o.lin
     ${any?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px;font-size:13px">
       ${[['Shipped',fmtDate(o.supplier_shipped_on)],['Estimated arrival',fmtDate(o.supplier_eta)],['BOL number',o.bol_number||'—'],['Container',o.container_number||'—'],['Supplier invoice',o.supplier_invoice_no||'—']].map(([k,v])=>`<div><div style="font-size:11px;color:var(--muted)">${k}</div><b>${esc(v||'—')}</b></div>`).join('')}</div>
       ${o.supplier_note?`<div style="margin-top:8px;font-size:13px;white-space:pre-line"><span style="color:var(--muted)">Supplier note:</span> ${esc(o.supplier_note)}</div>`:''}
-      ${dl.length?`<div class="banner warn" style="margin-top:10px">${svg(I.alert,16)}<div><b>${dl.length} discrepanc${dl.length===1?'y':'ies'}</b>: ${dl.slice(0,8).map(l=>{const it=item(l.item_id);return `${esc(it.name)} — ordered ${bx(l.qty,it)}, sending <b>${bx(l.supplier_qty,it)}</b>`;}).join('; ')}${dl.length>8?'…':''}</div></div>`:''}
+      ${L.some(l=>l.ordered_qty!=null&&+l.ordered_qty!==+l.qty)?`<div class="banner info" style="margin-top:10px">${svg(I.info,16)}<div>Shipped by the supplier — the PO quantities now show what is being sent. The original quantities are kept for the short-supply report (Reports → Purchases).</div></div>`:''}
+      ${dl.length?`<div class="banner warn" style="margin-top:10px">${svg(I.alert,16)}<div><b>${dl.length} discrepanc${dl.length===1?'y':'ies'}</b>: ${dl.slice(0,8).map(l=>{const it=item(l.item_id);return `${esc(it.name)} — ordered ${bx(poOrdQ(l),it)}, sending <b>${bx(l.supplier_qty,it)}</b>`;}).join('; ')}${dl.length>8?'…':''}</div></div>`:''}
       <details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px;font-weight:600">Supplier’s lines &amp; activity</summary>
-        <div class="tablewrap" style="margin-top:6px"><table style="min-width:0"><thead><tr><th>Item</th><th class="num">Ordered (bx)</th><th class="num">Sending (bx)</th><th>Best-before</th><th>Note</th></tr></thead><tbody>${L.map(l=>{const it=item(l.item_id);const d=l.supplier_qty!=null&&+l.supplier_qty!==+l.qty;return `<tr${d?' style="background:var(--warn-soft,#fff6e5)"':''}><td>${esc(it.name)}</td><td class="num tnum">${bx(l.qty,it)}</td><td class="num tnum">${l.supplier_qty==null?'—':`<b>${bx(l.supplier_qty,it)}</b>`}</td><td style="font-size:12px">${(l.supplier_use_by||[]).map(x=>fmtDate(x)).join(', ')||'—'}</td><td style="font-size:12px">${esc(l.supplier_line_note||'')}</td></tr>`;}).join('')}</tbody></table></div>
+        <div class="tablewrap" style="margin-top:6px"><table style="min-width:0"><thead><tr><th>Item</th><th class="num">Ordered (bx)</th><th class="num">Sending (bx)</th><th>Best-before</th><th>Note</th></tr></thead><tbody>${L.map(l=>{const it=item(l.item_id);const d=l.supplier_qty!=null&&+l.supplier_qty!==poOrdQ(l);return `<tr${d?' style="background:var(--warn-soft,#fff6e5)"':''}><td>${esc(it.name)}</td><td class="num tnum">${bx(poOrdQ(l),it)}</td><td class="num tnum">${l.supplier_qty==null?'—':`<b>${bx(l.supplier_qty,it)}</b>`}</td><td style="font-size:12px">${(l.supplier_use_by||[]).map(x=>fmtDate(x)).join(', ')||'—'}</td><td style="font-size:12px">${esc(l.supplier_line_note||'')}</td></tr>`;}).join('')}</tbody></table></div>
         <div id="po-suplog" style="margin-top:8px;font-size:12.5px;color:var(--muted)">Loading activity…</div></details>`:`<div class="hint" style="margin-top:6px">The supplier fills in boxes sending, best-before dates, shipped date, BOL and container numbers using their link. ${o.emailed_at?'It was in the email sent '+fmtDT(o.emailed_at)+'.':'It goes in the email to the supplier.'}</div>`}
   </div>`;}
 async function poSupplierWire(o){
@@ -5481,7 +5526,7 @@ async function poSupplierWire(o){
 /* settings: auto-send + who is told */
 async function poSupplierSettings(){const{data}=await sb.from('po_settings').select('*').eq('id',1).maybeSingle();if(!data)return toast('Run 128_po_supplier_portal.sql in Supabase first',true);
   stackConfirm('Supplier emails','Purchase orders',`<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:12px"><input type="checkbox" id="pss-auto"${data.auto_send?' checked':''} style="margin-top:3px"><span><b>Email each order to the supplier as soon as it is approved</b><br><span class="hint">Orders placed by a National / Super Admin are approved straight away. The email has the supplier’s private link.</span></span></label>
-    <div class="field"><label>PO notification emails</label><input id="pss-em" value="${esc(data.notify_emails||'')}" placeholder="admin@shayona.com.au, you@example.com"><div class="hint">Copied on every order sent to a supplier, and emailed whenever a supplier updates an order (status, shipping, quantities, best-before). The person who raised the order and the Super Admin are always told too.</div></div>`,
+    <div class="field"><label>PO notification emails</label><input id="pss-em" value="${esc(data.notify_emails||'')}" placeholder="admin@shayona.com.au, you@example.com"><div class="hint">Copied on every order sent to a supplier, and emailed whenever a supplier updates an order (status, shipping, quantities, best-before). <b>admin@shayona.com.au</b> is always included, as are the person who raised the order and the Super Admin.</div></div>`,
     {okLabel:'Save',onOk:()=>{const auto=document.getElementById('pss-auto').checked,em=(document.getElementById('pss-em').value||'').trim();
       const bad=em.split(/[,;\s]+/).filter(Boolean).filter(x=>!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));if(bad.length){toast('Check: '+bad.join(', '),true);return false;}
       (async()=>{const{error}=await sb.rpc('save_po_settings',{p_auto:auto,p_emails:em});if(error)return toast(error.message,true);toast('Saved');})();}});}
@@ -5502,6 +5547,7 @@ function openOrder(id){
   else if(o.status==='shipped'&&canRecvOrder(o))act=`<button class="btn primary" data-orecv="${o.id}">${svg(I.box,16)} Receive into ${loc(o.location_id).code}</button>`;
   else if((o.status==='placed'||o.status==='shipped')&&scoped()&&!mine(o.location_id))act=`<span class="lock">${svg(I.lock,14)} ${loc(o.location_id).code} receives</span>`;
   if((o.status==='placed'||o.status==='shipped')&&(!scoped()||mine(o.location_id))&&!HELPER){const nd=(o.lines||[]).filter(l=>(l.supplier_use_by||[]).length).length;act=`<button class="btn" data-ouseby="${o.id}" title="Use-by / best-before dates the supplier gave for this delivery">${svg(I.hourglass||I.calendar,15)} Supplier use-by${nd?` (${nd}/${(o.lines||[]).length})`:''}</button>`+act;}
+  if(ROLE==='super_admin'&&['shipped','cancelled'].includes(o.status))act+=`<button class="btn" style="color:var(--crit);border-color:var(--crit)" data-odel="${o.id}">${svg(I.x,15)} Delete</button>`;
   if(o.status==='placed'&&can('order.create')&&(!scoped()||mine(o.location_id)))act+=`<button class="btn" data-oedit="${o.id}">${svg(I.edit||I.settings,15)} Edit</button><button class="btn" style="color:var(--crit);border-color:var(--crit)" data-odel="${o.id}">${svg(I.x,15)} Delete</button>`;
   else if((o.status==='shipped'||o.status==='received')&&(!scoped()||mine(o.location_id))&&!o.reversed_at)act+=`<span class="lock" style="font-size:11.5px">${svg(I.lock,13)} Locked — ${o.status}</span>`;
   if(hasX('reverse')&&o.status==='received'&&!o.reversed_at)act+=`<button class="btn" style="color:var(--crit);border-color:var(--crit)" data-oreverse="${o.id}">${svg(I.alert,15)} Reverse</button>`;
@@ -5573,7 +5619,7 @@ function poEmail(o){
   let cc='',note='';
   stackConfirm('Email '+o.code,sup.name,to
     ?`<div class="field"><label>To (supplier email on file)</label><div style="padding:9px 11px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);font-weight:600">${esc(to)}</div><div class="hint" style="margin-top:4px">To change it, edit the supplier on the Suppliers page.</div></div>
-      <div class="field"><label>CC (optional)</label><input id="pm-cc" placeholder="name@example.com — separate several with commas" autocomplete="off"><div class="hint" style="margin-top:4px">You get a copy too, and the supplier’s reply comes to you.</div></div>
+      <div class="field"><label>CC (optional)</label><input id="pm-cc" placeholder="name@example.com — separate several with commas" autocomplete="off"><div class="hint" style="margin-top:4px">You get a copy too (and so does admin@shayona.com.au), and the supplier’s reply comes to you.</div></div>
       <div class="field" style="margin-bottom:0"><label>Message (optional)</label><textarea id="pm-note" rows="3" placeholder="e.g. Please confirm the dispatch date."></textarea></div>`
     :`<div class="banner warn">${svg(I.alert,17)}<div>${esc(sup.name)} has no email on file. Add it on the <b>Suppliers</b> page, then email the order again.</div></div>`,
     {okLabel:to?'Send':'OK',cancelLabel:'Cancel',okOnly:!to,onOk:async()=>{if(!to)return;
@@ -5702,8 +5748,8 @@ async function submitOrder(editId){
 }
 function doDeleteOrder(id){
   const o=S.orders.find(x=>x.id===id);if(!o)return;
-  if(o.status!=='placed')return toast('This order can no longer be deleted — it is '+o.status+'.',true);
-  stackConfirm('Delete order '+o.code,esc(supplier(o.supplier_id).name)+' → '+esc(loc(o.location_id).name),`<div>Permanently delete order <b>${esc(o.code)}</b> (${money(oValue(o))})? This cannot be undone. You can only delete an order that has not yet shipped.</div>`,{okLabel:'Delete order',cancelLabel:'Keep',danger:true,onOk:async()=>{const{error}=await sb.rpc('delete_order',{p_id:id});if(error)return toast(error.message||'Delete failed',true);closeOverlay();toast('Order deleted');await refreshOps([o.location_id]);}});
+  if(o.status!=='placed'&&!(ROLE==='super_admin'&&['shipped','cancelled'].includes(o.status)))return toast('This order can no longer be deleted — it is '+o.status+'.',true);
+  stackConfirm('Delete order '+o.code,esc(supplier(o.supplier_id).name)+' → '+esc(loc(o.location_id).name),`<div>Permanently delete order <b>${esc(o.code)}</b> (${money(oValue(o))})? This cannot be undone. ${o.status==='placed'?'You can only delete an order that has not yet shipped.':'<b>This order has already shipped</b> — deleting it removes it and everything the supplier entered. Nothing has been received, so stock is not affected.'}</div>`,{okLabel:'Delete order',cancelLabel:'Keep',danger:true,onOk:async()=>{const{error}=await sb.rpc('delete_order',{p_id:id});if(error)return toast(error.message||'Delete failed',true);closeOverlay();toast('Order deleted');await refreshOps([o.location_id]);}});
 }
 /* Stock take */
 function vStock(v){
