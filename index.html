@@ -30,7 +30,7 @@
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
-const APP_VERSION='2026.12.10-3';
+const APP_VERSION='2026.12.10-4';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -4624,13 +4624,14 @@ function openEditTransfer(id){
 function printFrame(){/* pop-ups blocked: print from a hidden frame instead */const f=document.createElement('iframe');f.setAttribute('aria-hidden','true');f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';document.body.appendChild(f);setTimeout(()=>f.remove(),120000);return f.contentWindow;}
 function printPickList(t){
   // sorted & grouped by store area then aisle, so the picker walks the storeroom in order
+  const catSum=catSummaryHtml((t.lines||[]).map(l=>{const it=item(l.item_id);return {it,boxes:ppc(it)?pk2boxWhole(+l.qty_requested||0,it):0};}));
   const en=(t.lines||[]).map(l=>{const it=item(l.item_id);return {name:it.name||'',sku:it.sku||'',barcode:it.barcode||'',qty:l.qty_requested,short:+l.short_at_request||0,area:areaOf(t.from_location,l.item_id)||'',aisle:aisleOf(t.from_location,l.item_id)||''};});
   const key=s=>(s||'~~~~').toLowerCase();
   en.sort((a,b)=>key(a.area)<key(b.area)?-1:key(a.area)>key(b.area)?1:(key(a.aisle)<key(b.aisle)?-1:key(a.aisle)>key(b.aisle)?1:a.name.localeCompare(b.name)));
   let rows='',cur=null;
   en.forEach(l=>{const area=l.area||'(no location set)';if(area!==cur){cur=area;rows+=`<tr><td colspan="6" style="background:#eef2f1;font-weight:700">${esc(area)}</td></tr>`;}rows+=`<tr><td style="text-align:center;font-weight:600">${esc(l.aisle||'—')}</td><td>${esc(l.name)}${l.short?`<div style="font-size:11px;font-weight:700;color:#b0303a">⚠ Not in stock when requested (${l.short} pk short) — may have run out</div>`:''}</td><td>${esc(l.sku)}</td><td>${esc(l.barcode)}</td><td style="text-align:right">${l.qty}</td><td style="width:70px">&nbsp;</td></tr>`;});
   const w=window.open('','_blank')||printFrame();
-  w.document.write(`<html><head><title>Pick list ${esc(t.code)}</title><style>body{font-family:Arial,Helvetica,sans-serif;padding:24px;color:#111}h1{font-size:18px;margin:0 0 4px}table{border-collapse:collapse;width:100%;margin-top:14px;font-size:13px}th,td{border:1px solid #bbb;padding:7px 9px;text-align:left}th{background:#eee}</style></head><body><h1>Pick list — ${esc(t.code)}</h1><div>From <b>${esc(loc(t.from_location).name)}</b> &rarr; ${esc(loc(t.to_location).name)}</div><div style="color:#666;font-size:12px">Sorted by storage area &amp; aisle · Printed ${new Date().toLocaleString('en-AU')}</div><table><thead><tr><th>Aisle</th><th>Item</th><th>Code</th><th>Barcode</th><th style="text-align:right">Requested</th><th>Picked</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="4" style="text-align:right;font-weight:700">Total requested — ${(t.lines||[]).length} items · ${qtyTotTxt(qtyTot((t.lines||[]).map(l=>[item(l.item_id),l.qty_requested])),true)}</td><td colspan="2"></td></tr></tfoot></table><p style="margin-top:22px;font-size:12px">Picked by: __________________ &nbsp; Checked by: __________________ &nbsp; Date: __________</p></body></html>`);
+  w.document.write(`<html><head><title>Pick list ${esc(t.code)}</title><style>body{font-family:Arial,Helvetica,sans-serif;padding:24px;color:#111}h1{font-size:18px;margin:0 0 4px}table{border-collapse:collapse;width:100%;margin-top:14px;font-size:13px}th,td{border:1px solid #bbb;padding:7px 9px;text-align:left}th{background:#eee}</style></head><body><h1>Pick list — ${esc(t.code)}</h1><div>From <b>${esc(loc(t.from_location).name)}</b> &rarr; ${esc(loc(t.to_location).name)}</div><div style="color:#666;font-size:12px">Sorted by storage area &amp; aisle · Printed ${new Date().toLocaleString('en-AU')}</div><table><thead><tr><th>Aisle</th><th>Item</th><th>Code</th><th>Barcode</th><th style="text-align:right">Requested</th><th>Picked</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="4" style="text-align:right;font-weight:700">Total requested — ${(t.lines||[]).length} items · ${qtyTotTxt(qtyTot((t.lines||[]).map(l=>[item(l.item_id),l.qty_requested])),true)}</td><td colspan="2"></td></tr></tfoot></table>${catSum}<p style="margin-top:22px;font-size:12px">Picked by: __________________ &nbsp; Checked by: __________________ &nbsp; Date: __________</p></body></html>`);
   w.document.close();setTimeout(()=>{try{w.print();}catch(e){}},400);
 }
 /* picking (shared, scan-to-pick) */
@@ -4795,6 +4796,13 @@ async function openQuickTransfer(pre){
 async function flushPicks(t){clearTimeout(pkSaveT);const picks=pkArray();if(picks.length){const{error}=await sb.rpc('save_picks',{p_id:t.id,p_picks:picks});if(error)toast('Save failed: '+error.message,true);}}
 function refreshDispBtn(t){const d=document.getElementById('pk-disp');if(!d)return;const un=(t.lines||[]).filter(l=>!pkTouched.has(l.id)).length;d.disabled=false;d.style.opacity='';d.style.cursor='';d.title=un>0?(un+' item(s) with no quantity — they won’t be sent (you can back-order them)'):'Complete picking';d.innerHTML=svg(I.check,16)+' Complete picking';}
 /* Dispatch / picking slip — sender & receiver + addresses, item code & qty, total boxes */
+/* CATEGORY SUMMARY for dockets / slips: e.g. RTE 15 boxes · Nacho Chips 20 boxes · Snacks 100 boxes */
+function catSummaryHtml(entries){const m={};entries.forEach(e=>{if(!(e.boxes>0))return;const c=(e.it&&e.it.category||'').trim()||'Other';m[c]=(m[c]||0)+e.boxes;});
+  const rows=Object.entries(m).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));if(!rows.length)return '';
+  const tot=rows.reduce((a,r)=>a+r[1],0);const b=n=>`${Math.round(n*100)/100} box${n===1?'':'es'}`;
+  return `<div style="margin-top:14px;page-break-inside:avoid;break-inside:avoid"><div style="font-weight:700;font-size:13px;margin-bottom:4px">Summary by category</div>
+    <table style="border-collapse:collapse;font-size:12.5px;min-width:320px"><tbody>${rows.map(([c,n])=>`<tr><td style="border:1px solid #bbb;padding:5px 10px">${esc(c)}</td><td style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-weight:700">${b(n)}</td></tr>`).join('')}
+    <tr><td style="border:1px solid #bbb;padding:5px 10px;font-weight:700;background:#eef2f1">Total (${rows.length} categor${rows.length===1?'y':'ies'})</td><td style="border:1px solid #bbb;padding:5px 10px;text-align:right;font-weight:800;background:#eef2f1">${b(tot)}</td></tr></tbody></table></div>`;}
 function printPickingSlip(t,boxes){
   const from=loc(t.from_location),to=loc(t.to_location);
   const block=(l,who)=>`<div style="flex:1"><div style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#777">${who}</div><div style="font-weight:700;margin-top:2px">${esc(l.name)}</div><div style="font-size:12px;white-space:pre-line;color:#333;margin-top:2px">${esc(l.address||l.city||'')}</div></div>`;
@@ -4819,6 +4827,7 @@ function printPickingSlip(t,boxes){
     <div class="sub">Transfer ${esc(t.code)} · ${new Date().toLocaleString('en-AU')}</div>
     <div class="parties">${block(from,'Sender')}<div style="align-self:center;color:#999">&rarr;</div>${block(to,'Receiver')}</div>
     <table><thead><tr><th style="width:120px">Item code</th><th>Description</th><th style="text-align:right;width:64px">Boxes</th><th style="text-align:right;width:70px">Packets</th></tr></thead><tbody>${rows}</tbody></table>
+    ${catSummaryHtml(lines.map(x=>({it:x.it,boxes:ppc(x.it)?pk2boxWhole(x.qty,x.it):0})))}
     <div class="tot"><div>Lines: <b>${lines.length}</b></div><div>Total boxes: <b>${totBoxes}</b></div><div>Total packets: <b>${totUnits}</b></div><div>Counted total: <b>${boxes?esc(boxes):'—'}</b></div></div>
     <p class="sign">Packed by: __________________ &nbsp;&nbsp; Checked by: __________________ &nbsp;&nbsp; Received by: __________________ &nbsp;&nbsp; Date: __________</p>
   </body></html>`);
@@ -10369,6 +10378,7 @@ function deliveryDocketHtml(inv){
         <tr class="inv-tot inv-grand"><td></td><td style="text-align:right">Total boxes${totF?` (incl. ${totF} free)`:''}</td><td></td><td style="text-align:right">${totB}</td><td></td></tr>
       </tbody>
     </table>
+    ${catSummaryHtml(agg.map(a=>({it:a.item_id?item(a.item_id):null,boxes:(+a.paid||0)+(+a.free||0)})))}
     <div style="margin-top:14px;font-size:12px;color:#333">Number of cartons / pallets: ______________ &nbsp;&nbsp; Delivered by: ______________________</div>
     ${inv.notes?`<div style="margin-top:12px;font-size:12px;color:#333;white-space:pre-line"><b>Notes:</b> ${esc(inv.notes)}</div>`:''}
     <div style="margin-top:14px;font-size:11.5px;color:#555">Please check the goods on delivery. Any shortage or damage must be noted on this docket before signing. Goods remain the property of ${esc(s.seller_name||'the seller')} until paid in full.</div>
