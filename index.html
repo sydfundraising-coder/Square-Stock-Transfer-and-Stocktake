@@ -28,7 +28,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.09-9';
+const APP_VERSION='2026.12.10-1';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -6879,6 +6879,7 @@ function vCatalog(v){
     <div class="toolbar"><div class="search">${svg(I.search,16)}<input id="q" placeholder="Search name or SKU…" value="${esc(catSearch)}"></div>
       <select class="filter" id="cen" title="Centre">${cenOpts}</select>
       <select class="filter" id="c">${cats.map(c=>`<option value="${c}">${c==='all'?'All categories':esc(c)}</option>`).join('')}</select>
+      <select class="filter" id="cat-st" title="Filter by stock on hand${catCentre?'':' (choose a centre for one centre’s figures)'}">${CAT_STOCK.map(([k,l])=>`<option value="${k}"${catStock===k?' selected':''}>${l}</option>`).join('')}</select>
       ${(()=>{const n=noPpcItems().length;return `<button class="btn${catNoPpc?' primary':''}" id="cat-noppc" title="Items with no packets per box can’t be transferred, ordered or invoiced — show just those so you can fill them in">${svg(I.alert,15)} No packets / box${n?` <span class="tag" style="${catNoPpc?'background:rgba(255,255,255,.25);color:inherit':'background:var(--warn-soft,#fff4e0);color:var(--warn,#b26a00)'}">${n}</span>`:' ✓'}</button>`;})()}
       <div class="spacer"></div>
       ${hasX('catalog.edit')?`<button class="btn" id="cat-nonstock">${svg(I.catalog,15)} Non-stock categories</button>`:''}${HELPER?'':`<button class="btn" id="cat-areas">${svg(I.location,15)} Areas &amp; aisles</button>`}<button class="btn" data-route="labels">${svg(I.receipt,15)} Shelf labels</button><button class="btn" id="cat-csv">${svg(I.receipt,15)} CSV</button><button class="btn" id="cat-xls">${svg(I.receipt,15)} Excel</button>
@@ -6892,6 +6893,7 @@ function vCatalog(v){
   const cenSel=document.getElementById('cen');cenSel.value=catCentre;cenSel.onchange=e=>{catCentre=e.target.value;catList();};
   document.getElementById('q').oninput=e=>{catSearch=e.target.value;catList();};
   document.getElementById('c').onchange=e=>{catCat=e.target.value;catList();};
+  document.getElementById('cat-st').onchange=e=>{catStock=e.target.value;catList();};
   document.getElementById('cat-csv').onclick=()=>exportCatalogue('csv');
   document.getElementById('cat-xls').onclick=()=>exportCatalogue('xlsx');
   const ci=document.getElementById('cat-import');if(ci)ci.onclick=importCostCarton;
@@ -7226,7 +7228,7 @@ function openDataCleanup(){if(!S.stockLoaded)return toast('Stock is still loadin
   document.getElementById('dq-csv').onclick=()=>{const L=dqLists();const rows=[...L.noCost.map(i=>['No cost',i.sku||'',i.name,i.category||'','','']),...L.noPack.map(i=>['No packets per box',i.sku||'',i.name,i.category||'','','']),...L.neg.map(r=>['Negative stock',item(r.i).sku||'',item(r.i).name,item(r.i).category||'',loc(r.l).name,r.q])];
     downloadCSV('data-clean-up_'+today()+'.csv',['Issue','Code','Item','Category','Centre','On hand'],rows);};
   draw();}
-let catNoPpc=false,catPpcEdit=false;   // "No packets / box" filter (works together with category, centre and search)
+let catNoPpc=false,catPpcEdit=false,catStock='all';   // "No packets / box" filter (works together with category, centre and search)
 const noPpcItems=()=>S.items.filter(i=>!nonStock(i)&&!i.hidden&&i.active!==false&&!(i.pack_per_carton>0));
 function catFiltered(){
   const q=catSearch.toLowerCase();let list=S.items.filter(i=>!nonStock(i));   // non-stock (sales-only) categories aren't listed
@@ -7234,8 +7236,15 @@ function catFiltered(){
   if(catCentre)list=list.filter(i=>sellsAt(i,catCentre)||onHand(catCentre,i.id)>0);   // that centre's range (hubs: everything)
   if(catCat!=='all'&&catCat!=='__noppc')list=list.filter(i=>i.category===catCat);
   if(q)list=list.filter(i=>i.name.toLowerCase().includes(q)||(i.sku||'').toLowerCase().includes(q));
+  if(catStock!=='all'&&S.stockLoaded){const f={instock:n=>n>0,zero:n=>n===0,neg:n=>n<0,none:n=>n<=0}[catStock];
+    if(f)list=list.filter(i=>f(catOnHand(i)));
+    else if(catStock==='noloc')list=list.filter(i=>catOnHand(i)>0&&!catLocSet(i.id));
+    else if(catStock==='loc')list=list.filter(i=>catLocSet(i.id));}
   return list;
 }
+/* the item has a store area or aisle at the chosen centre (or any of my centres) */
+function catLocSet(id){const ls=catCentre?[catCentre]:(scoped()?MYLOCS:[]);if(!ls.length)return !!S.locations.some(l=>binLabel(l.id,id));return ls.some(l=>!!binLabel(l,id));}
+const CAT_STOCK=[['all','All stock levels'],['instock','In stock (more than 0)'],['zero','Zero stock'],['neg','Negative stock'],['none','Zero or negative'],['noloc','In stock — no location set'],['loc','Location set']];
 function catOnHand(i){if(catCentre)return onHand(catCentre,i.id);if(scoped())return MYLOCS.reduce((a,l)=>a+onHand(l,i.id),0);return (S.itemTotal&&S.itemTotal[i.id])||0;}
 /* Central Warehouse figures for every centre (migration 70): available after reservations, on supplier order, and
    the chosen centre's allocation still to request */
@@ -7284,6 +7293,39 @@ function openSetBB(L,id){const it=item(id);if(!it||!it.id)return;
     draw();};
   if(!S.batches){loadBatches().then(go).catch(go);}else go();}
 document.addEventListener('click',e=>{const b=e.target&&e.target.closest&&e.target.closest('[data-bbset]');if(!b)return;e.preventDefault();e.stopPropagation();openSetBB(b.dataset.loc,b.dataset.bbset);},true);
+
+/* QUICK LOCATION EDIT in the catalogue list — no need to open the item */
+const catCanLoc=()=>!HELPER&&!!catCentre&&(!scoped()||mine(catCentre));
+function catLocCell(id){const L=catCentre;const bl=binLabel(L,id);
+  if(!catCanLoc())return bl?esc(bl):'<span style="color:var(--faint)">—</span>';
+  return `<span style="display:inline-flex;gap:6px;align-items:center">${bl?`<span>${esc(bl)}</span>`:(onHand(L,id)>0?'<span style="color:var(--warn)">not set</span>':'<span style="color:var(--faint)">—</span>')}<button type="button" class="btn sm" data-catlocedit="${id}" style="padding:1px 8px">${bl?'Edit':'+ Add'}</button></span>`;}
+function catLocEditor(td,id){const L=catCentre;const hub=isHub(L);const ar=areaOf(L,id)||'',ai=aisleOf(L,id)||'';const areas=savedAreas(L);
+  const st='padding:4px 6px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--ink)';
+  td.innerHTML=`<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap" data-catlocform="${id}">
+    ${hub?`<select data-cl="area" style="${st};max-width:170px"><option value="">Area…</option>${areas.map(a=>`<option${a===ar?' selected':''}>${esc(a)}</option>`).join('')}</select>`
+         :`<input data-cl="area" list="cl-areas" value="${esc(ar)}" placeholder="area" style="${st};width:120px">`}
+    <input data-cl="aisle" list="cl-aisles" value="${esc(ai)}" placeholder="aisle" style="${st};width:80px">
+    <button type="button" class="btn sm primary" data-clsave="${id}" style="padding:2px 8px">Save</button><button type="button" class="btn sm" data-clx="${id}" style="padding:2px 8px">✕</button></div>`;
+  let dl=document.getElementById('cl-dls');if(!dl){dl=document.createElement('div');dl.id='cl-dls';document.body.appendChild(dl);}
+  dl.innerHTML=`<datalist id="cl-areas">${areas.map(a=>`<option value="${esc(a)}">`).join('')}</datalist><datalist id="cl-aisles">${savedAisles(L).map(a=>`<option value="${esc(a)}">`).join('')}</datalist>`;
+  const f=td.querySelector('[data-cl="area"]');if(f)f.focus();}
+async function catLocSave(td,id){const L=catCentre;const area=((td.querySelector('[data-cl="area"]')||{}).value||'').trim(),aisle=((td.querySelector('[data-cl="aisle"]')||{}).value||'').trim();
+  if(!area&&!aisle)return toast('Enter an area or aisle',true);
+  const btn=td.querySelector('[data-clsave]');if(btn)btn.disabled=true;
+  const{error}=await sb.rpc('set_item_locations',{p_loc:L,p_rows:[{item:id,area,aisle}],p_overwrite:true});
+  if(error){if(btn)btn.disabled=false;return toast(error.message||'Could not save',true);}
+  S.bin=S.bin||{};S.bin[L+'__'+id]={area,aisle};
+  if(isHub(L)){try{await sb.rpc('fix_item_location',{p_loc:L,p_item:id});await loadBins();}catch(e){}}
+  td.innerHTML=catLocCell(id);toast(item(id).name+': '+[area,aisle].filter(Boolean).join(' · '));
+  // jump to the next row that still has no location, ready to type
+  const tr=td.closest('tr');let nx=tr&&tr.nextElementSibling;while(nx){const c=nx.querySelector('[data-catloc]');if(c&&!binLabel(L,c.dataset.catloc)&&onHand(L,c.dataset.catloc)>0){catLocEditor(c,c.dataset.catloc);break;}nx=nx.nextElementSibling;}}
+document.addEventListener('click',e=>{const t=e.target;if(!t||!t.closest)return;const cell=t.closest('[data-catloc]');if(!cell)return;e.stopPropagation();
+  const ed=t.closest('[data-catlocedit]');if(ed){e.preventDefault();catLocEditor(cell,ed.dataset.catlocedit);return;}
+  const sv=t.closest('[data-clsave]');if(sv){e.preventDefault();catLocSave(cell,sv.dataset.clsave);return;}
+  const x=t.closest('[data-clx]');if(x){e.preventDefault();cell.innerHTML=catLocCell(x.dataset.clx);}},true);
+document.addEventListener('keydown',e=>{const f=e.target&&e.target.closest&&e.target.closest('[data-catlocform]');if(!f)return;
+  if(e.key==='Enter'){e.preventDefault();catLocSave(f.closest('[data-catloc]'),f.dataset.catlocform);}
+  else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();const c=f.closest('[data-catloc]');c.innerHTML=catLocCell(c.dataset.catloc);}},true);
 function catList(){
   if(catHub===null||(catHub&&catHubFor!==((catCentre&&!isHub(catCentre))?catCentre:'')))loadCatHub().then(ch=>{if(ch&&route==='catalog')catList();});
   const hv=catHub||null,showAl=!!(hv&&catCentre&&!isHub(catCentre));
@@ -7291,7 +7333,7 @@ function catList(){
   const ohLbl=catCentre?('On hand ('+loc(catCentre).code+')'):(scoped()?'On hand (your centres)':'Total on hand');
   const showLoc=!!catCentre;
   const hubMsg=catHub===false?`<div class="banner warn" style="margin-bottom:10px">${svg(I.alert,17)}<div>Central Warehouse figures couldn’t be loaded just now. <button class="btn sm" id="cat-hubretry">Try again</button></div></div>`:'';
-  document.getElementById('list').innerHTML=hubMsg+`<div class="tablewrap"><table><thead><tr><th>Item</th><th>Category</th><th class="num">Cost/pkt</th><th class="num">Pkts/box</th><th class="num">Price</th><th class="num">${ohLbl}</th><th class="num">In boxes</th>${hv?`<th class="num" title="Central Warehouse stock on hand right now">Warehouse on hand</th><th class="num" title="Central Warehouse stock on hand minus what is set aside for transfer requests and pending write-offs">Warehouse available</th><th class="num" title="On supplier orders (placed or shipped) coming into the Central Warehouse">Warehouse on order</th>${showAl?'<th class="num" title="Your centre’s share of Central Warehouse stock still available to request">Your allocation left</th>':''}`:''}${showLoc?'<th>Stored location</th><th>Best-before</th>':''}</tr></thead><tbody>${list.map(i=>{const t=catOnHand(i);const bl=showLoc?binLabel(catCentre,i.id):'';const bx=pktToBox(t,i);return `<tr class="clickable" data-itm="${i.id}"><td><div style="font-weight:600"><span class="icode">${esc(i.sku||'')}</span>${esc(i.name)}</div></td><td><span class="tag">${esc(i.category||'—')}</span></td><td class="num tnum">${money(i.unit_cost)}</td><td class="num tnum">${natX('catalog.edit')&&(catPpcEdit||!(i.pack_per_carton>0))?`<input type="number" min="1" step="1" data-ppc="${i.id}" value="${i.pack_per_carton||''}" placeholder="set" title="Packets per box — type and press Enter" style="width:64px;padding:4px 6px;border:1px solid ${i.pack_per_carton?'var(--border)':'var(--warn)'};border-radius:6px;background:var(--surface);color:var(--ink);text-align:right">`:(i.pack_per_carton||'<span style="color:var(--faint)">—</span>')}</td><td class="num tnum">${money(i.price)}</td><td class="num tnum">${S.stockLoaded?t:'<span style="color:var(--faint)" title="Stock is still loading">…</span>'}</td><td class="num tnum">${!S.stockLoaded?'':bx==null?'<span style="color:var(--faint)">—</span>':(Math.round(bx*100)/100)}</td>${hv?(()=>{const h=hv[i.id]||{};return `<td class="num tnum">${catPk(h.cw_on_hand||0,i)}</td><td class="num tnum"${(h.cw_reserved||0)>0?` title="${h.cw_on_hand||0} on hand − ${h.cw_reserved} reserved"`:''}>${catPk(h.cw_available!=null?Math.max(0,h.cw_available):0,i)}</td><td class="num tnum"${h.cw_next_eta?` title="Next delivery expected ${fmtDate(h.cw_next_eta)}"`:''}>${h.cw_on_order?`${catPk(h.cw_on_order,i)}${h.cw_next_eta?`<div style="font-size:10.5px;color:var(--transit)">ETA ${fmtDate(h.cw_next_eta)}</div>`:''}`:'<span style="color:var(--faint)">—</span>'}</td>${showAl?`<td class="num tnum">${h.my_alloc_remaining==null?'<span style="color:var(--faint)">—</span>':`<span style="${h.my_alloc_remaining<0?'color:var(--crit);font-weight:700':''}">${catPk(h.my_alloc_remaining,i)}</span>`}</td>`:''}`;})():''}${showLoc?`<td>${bl?esc(bl):'<span style="color:var(--faint)">—</span>'}</td><td style="font-size:12px">${bbCellHtml(catCentre,i.id)}</td>`:''}</tr>`;}).join('')}</tbody></table></div>${!showLoc?`<div class="hint" style="margin-top:8px">Choose a centre at the top to see and set <b>best-before dates</b>.</div>`:''}`;
+  document.getElementById('list').innerHTML=hubMsg+`<div class="tablewrap"><table><thead><tr><th>Item</th><th>Category</th><th class="num">Cost/pkt</th><th class="num">Pkts/box</th><th class="num">Price</th><th class="num">${ohLbl}</th><th class="num">In boxes</th>${hv?`<th class="num" title="Central Warehouse stock on hand right now">Warehouse on hand</th><th class="num" title="Central Warehouse stock on hand minus what is set aside for transfer requests and pending write-offs">Warehouse available</th><th class="num" title="On supplier orders (placed or shipped) coming into the Central Warehouse">Warehouse on order</th>${showAl?'<th class="num" title="Your centre’s share of Central Warehouse stock still available to request">Your allocation left</th>':''}`:''}${showLoc?'<th>Stored location</th><th>Best-before</th>':''}</tr></thead><tbody>${list.map(i=>{const t=catOnHand(i);const bl=showLoc?binLabel(catCentre,i.id):'';const bx=pktToBox(t,i);return `<tr class="clickable" data-itm="${i.id}"><td><div style="font-weight:600"><span class="icode">${esc(i.sku||'')}</span>${esc(i.name)}</div></td><td><span class="tag">${esc(i.category||'—')}</span></td><td class="num tnum">${money(i.unit_cost)}</td><td class="num tnum">${natX('catalog.edit')&&(catPpcEdit||!(i.pack_per_carton>0))?`<input type="number" min="1" step="1" data-ppc="${i.id}" value="${i.pack_per_carton||''}" placeholder="set" title="Packets per box — type and press Enter" style="width:64px;padding:4px 6px;border:1px solid ${i.pack_per_carton?'var(--border)':'var(--warn)'};border-radius:6px;background:var(--surface);color:var(--ink);text-align:right">`:(i.pack_per_carton||'<span style="color:var(--faint)">—</span>')}</td><td class="num tnum">${money(i.price)}</td><td class="num tnum">${S.stockLoaded?t:'<span style="color:var(--faint)" title="Stock is still loading">…</span>'}</td><td class="num tnum">${!S.stockLoaded?'':bx==null?'<span style="color:var(--faint)">—</span>':(Math.round(bx*100)/100)}</td>${hv?(()=>{const h=hv[i.id]||{};return `<td class="num tnum">${catPk(h.cw_on_hand||0,i)}</td><td class="num tnum"${(h.cw_reserved||0)>0?` title="${h.cw_on_hand||0} on hand − ${h.cw_reserved} reserved"`:''}>${catPk(h.cw_available!=null?Math.max(0,h.cw_available):0,i)}</td><td class="num tnum"${h.cw_next_eta?` title="Next delivery expected ${fmtDate(h.cw_next_eta)}"`:''}>${h.cw_on_order?`${catPk(h.cw_on_order,i)}${h.cw_next_eta?`<div style="font-size:10.5px;color:var(--transit)">ETA ${fmtDate(h.cw_next_eta)}</div>`:''}`:'<span style="color:var(--faint)">—</span>'}</td>${showAl?`<td class="num tnum">${h.my_alloc_remaining==null?'<span style="color:var(--faint)">—</span>':`<span style="${h.my_alloc_remaining<0?'color:var(--crit);font-weight:700':''}">${catPk(h.my_alloc_remaining,i)}</span>`}</td>`:''}`;})():''}${showLoc?`<td data-catloc="${i.id}">${catLocCell(i.id)}</td><td style="font-size:12px">${bbCellHtml(catCentre,i.id)}</td>`:''}</tr>`;}).join('')}</tbody></table></div>${!showLoc?`<div class="hint" style="margin-top:8px">Choose a centre at the top to see and set <b>locations</b> and <b>best-before dates</b>.</div>`:''}`;
   {const hr=document.getElementById('cat-hubretry');if(hr)hr.onclick=()=>{catHub=null;loadCatHub(true).then(()=>{if(route==='catalog')catList();});};}
   if(showLoc&&!S.batches&&!catList._bbLoading){catList._bbLoading=1;loadBatches().then(()=>{catList._bbLoading=0;if(route==='catalog')catList();}).catch(()=>{catList._bbLoading=0;});}
 }
