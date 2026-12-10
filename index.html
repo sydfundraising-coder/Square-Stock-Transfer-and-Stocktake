@@ -30,7 +30,7 @@
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
-const APP_VERSION='2026.12.10-8';
+const APP_VERSION='2026.12.10-9';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1976,7 +1976,7 @@ const NAV=[
   {id:'dashboard',label:'Home',icon:I.home,group:'Overview',kw:'dashboard start main'},
   {id:'reports',label:'Reports',icon:I.chart,group:'Overview',need:'audit.view'},
   {id:'stockstatus',label:'Stock Status',icon:I.box,group:'Overview'},
-  {id:'purchasing',label:'Purchasing Insights',icon:I.chart,group:'Overview',kw:'purchase report supplier spend lead time reorder buy price fill rate scorecard',show:()=>!scoped()||hasX('po.approve')||(typeof atHub==='function'&&atHub())},
+  {id:'purchasing',label:'Purchasing Insights',icon:I.chart,group:'Overview',kw:'purchase report supplier spend lead time reorder buy price fill rate scorecard',show:()=>false}, /* moved into Reports → Purchases */
   {id:'perf',label:'Sales & Performance',icon:I.trend,group:'Sales reports',area:'sales',kw:'square revenue diwali insights'},
   {id:'transfers',label:'Transfers',icon:I.transfer,group:'Stock Movement',badge:()=>myActionCount()},
   {id:'orders',label:'Purchase Orders',short:'POs',kw:'po supplier buy',icon:I.order,group:'Stock Movement',badge:()=>incomingCount()+poAwaitingCount()+poSupplierUpdatesCount(),show:()=>canPO()},
@@ -2093,6 +2093,7 @@ function go(r,fromHistory){
   if(r==='__more'){toggleSidebar(true);return;}
   if(HELPER)r='stocktake';
   if(r==='adjustments'){saTab='writeoff';r='stockadj';}
+  if(r==='purchasing'){repTab='purchases';r='reports';}
   if(typeof PAGE!=='undefined'&&!PAGE[r])r='dashboard';
   const changed=r!==route;route=r;
   if(changed&&!fromHistory){NAVUI.idx++;try{history.pushState({route:r,idx:NAVUI.idx},'',location.pathname);}catch(e){}}
@@ -2314,7 +2315,7 @@ function ssCrossStore(id,exceptStore){return (SS._surplus&&SS._surplus[id]||[]).
 
 /* =================== PURCHASING INSIGHTS — decisions about what, when and from whom to buy =================== */
 let PI={per:'12m',sup:'',cat:'',dest:'',tab:'overview',q:''};
-function piRange(){const n=new Date();let a;if(PI.per==='90d')a=new Date(n-90*864e5);else if(PI.per==='6m'){a=new Date(n);a.setMonth(a.getMonth()-6);}else if(PI.per==='12m'){a=new Date(n);a.setMonth(a.getMonth()-12);}else if(PI.per==='fy')a=new Date(n.getMonth()>=6?n.getFullYear():n.getFullYear()-1,6,1);else a=new Date('2000-01-01');return a;}
+function piRange(){if(PI.emb)return repStart();const n=new Date();let a;if(PI.per==='90d')a=new Date(n-90*864e5);else if(PI.per==='6m'){a=new Date(n);a.setMonth(a.getMonth()-6);}else if(PI.per==='12m'){a=new Date(n);a.setMonth(a.getMonth()-12);}else if(PI.per==='fy')a=new Date(n.getMonth()>=6?n.getFullYear():n.getFullYear()-1,6,1);else a=new Date('2000-01-01');return a;}
 function piData(){const from=piRange().toISOString();const dests=poLocs().map(l=>l.id);
   const inScope=o=>(!scoped()||mine(o.location_id))&&(!PI.dest||o.location_id===PI.dest)&&(!PI.sup||o.supplier_id===PI.sup);
   const catOk=it=>!PI.cat||(it.category||'')===PI.cat;
@@ -2360,19 +2361,19 @@ function piData(){const from=piRange().toISOString();const dests=poLocs().map(l=
   const late=openPO.filter(o=>o.expected_on&&o.expected_on<today());
   return {inPer,POs,scores,months,bySupMonth,byCat,byItem,priceCh,buy,over,spend,openPO,openV:openPO.reduce((a,o)=>a+spendOf(o),0),late,
     avgLead:avg(allLead),onTime:tt?to/tt:null,fill:ord?rec/ord:null,disc:scores.reduce((a,s)=>a+s.disc,0),buyV:buy.reduce((a,b)=>a+b.cost,0),urgent:buy.filter(b=>b.urgent).length};}
-function vPurch(v){destroyCharts();const D=piData();const pct=x=>x==null?'—':Math.round(x*100)+'%';const d0=x=>x==null?'—':Math.round(x)+' d';
+function vPurch(v,emb){PI.emb=!!emb;if(emb){PI.cat=repCat||'';PI.dest=(repCentre&&poLocs().some(l=>l.id===repCentre))?repCentre:'';}else destroyCharts();const D=piData();const pct=x=>x==null?'—':Math.round(x*100)+'%';const d0=x=>x==null?'—':Math.round(x)+' d';
   const cats=[...new Set((S.items||[]).filter(i=>!nonStock(i)).map(i=>i.category).filter(Boolean))].sort();
   const tile=(lbl,val,meta,cls,tab)=>`<div class="tile ${cls||''}"${tab?` data-pitab="${tab}" style="cursor:pointer"`:''}><div class="lbl">${lbl}</div><div class="val tnum" style="font-size:24px">${val}</div><div class="meta">${meta||''}</div></div>`;
   const tabs=[['overview','Overview'],['suppliers','Supplier scorecard'],['buy',`Buy now${D.buy.length?' ('+D.buy.length+')':''}`],['prices',`Price changes${D.priceCh.length?' ('+D.priceCh.length+')':''}`],['items','Top items'],['over','Over-ordered']];
   const upN=D.priceCh.filter(p=>p.ch>0).length,lowFill=D.scores.filter(s=>s.fill!=null&&s.fill<0.95).length;
-  v.innerHTML=`<div class="rep-controls"><div class="banner info" style="flex:1;margin:0">${svg(I.chart,17)}<div>Purchasing from purchase orders, receipts and sales: what you spend, how suppliers perform, what to order now and where prices moved. Figures ex GST.</div></div>
+  v.innerHTML=(emb?`<div class="section-head" style="margin-top:22px"><h2>${svg(I.supplier||I.order,17)} Purchase orders &amp; suppliers</h2></div><div class="rep-controls no-print"><div class="hint" style="flex:1;margin:0">Based on <b>purchase orders raised</b> in the period (by order date, at the ordered quantity) — the “Received value” above counts goods actually received (by receipt date). Uses the period, centre and category chosen at the top.</div><div class="rep-actions"><select class="filter" id="pi-sup"><option value="">All suppliers</option>${S.suppliers.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select><button class="btn" id="pi-xls">${svg(I.receipt,15)} Excel</button></div></div>`:`<div class="rep-controls"><div class="banner info" style="flex:1;margin:0">${svg(I.chart,17)}<div>Purchasing from purchase orders, receipts and sales: what you spend, how suppliers perform, what to order now and where prices moved. Figures ex GST.</div></div>
     <div class="rep-actions no-print"><select class="filter" id="pi-per"><option value="90d">Last 90 days</option><option value="6m">Last 6 months</option><option value="12m">Last 12 months</option><option value="fy">This financial year</option><option value="all">All time</option></select>
       <select class="filter" id="pi-sup"><option value="">All suppliers</option>${S.suppliers.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>
       <select class="filter" id="pi-cat"><option value="">All categories</option>${cats.map(c=>`<option>${esc(c)}</option>`).join('')}</select>
       ${poLocs().length>1?`<select class="filter" id="pi-dest"><option value="">All delivery sites</option>${poLocs().map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select>`:''}
-      <button class="btn" id="pi-xls">${svg(I.receipt,15)} Excel</button></div></div>
+      <button class="btn" id="pi-xls">${svg(I.receipt,15)} Excel</button></div></div>`)+`
     <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr));margin-top:12px">
-      ${tile('Spend',money0(D.spend),`${D.inPer.length} order${D.inPer.length===1?'':'s'}`)}
+      ${tile('Ordered (POs raised)',money0(D.spend),`${D.inPer.length} order${D.inPer.length===1?'':'s'} · at ordered qty`)}
       ${tile('On order now',money0(D.openV),`${D.openPO.length} open · <span style="color:${D.late.length?'var(--crit)':'inherit'}">${D.late.length} overdue</span>`,'transit')}
       ${tile('Avg lead time',d0(D.avgLead),'order → received','','suppliers')}
       ${tile('On time',pct(D.onTime),'received by required date',D.onTime!=null&&D.onTime<0.8?'crit':'','suppliers')}
@@ -2382,7 +2383,7 @@ function vPurch(v){destroyCharts();const D=piData();const pct=x=>x==null?'—':M
       ${tile('Supplier discrepancies',D.disc,'lines sent ≠ ordered','','suppliers')}</div>
     <div class="rep-tabs no-print" style="margin:4px 0 12px">${tabs.map(([k,l])=>`<button class="rep-tab ${PI.tab===k?'active':''}" data-pitab="${k}">${l}</button>`).join('')}</div>
     <div id="pi-body"></div>`;
-  const set=(id,k)=>{const e=document.getElementById(id);if(!e)return;e.value=PI[k];e.onchange=()=>{PI[k]=e.value;vPurch(v);};};set('pi-per','per');set('pi-sup','sup');set('pi-cat','cat');set('pi-dest','dest');
+  const set=(id,k)=>{const e=document.getElementById(id);if(!e)return;e.value=PI[k];e.onchange=()=>{PI[k]=e.value;vPurch(v,emb);};};set('pi-per','per');set('pi-sup','sup');set('pi-cat','cat');set('pi-dest','dest');
   document.getElementById('pi-xls').onclick=()=>piExcel(D);
   const body=document.getElementById('pi-body');const bxs=(pk,it)=>ppc(it)?Math.round(pk/ppc(it)*10)/10:pk;
   const tbl=(head,rows,empty)=>rows.length?`<div class="tablewrap"><table><thead><tr>${head.map(h=>`<th${/^num:/.test(h)?' class="num"':''}>${h.replace(/^num:/,'')}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`:`<div class="card empty">${svg(I.check,30)}<div>${empty}</div></div>`;
@@ -2427,7 +2428,7 @@ function vPurch(v){destroyCharts();const D=piData();const pct=x=>x==null?'—':M
     body.innerHTML=`<div class="banner info" style="margin-bottom:10px">${svg(I.info,17)}<div>Items on open orders where warehouse stock + the order would last more than 6 months at the current sales rate — consider reducing the order or moving stock to centres.</div></div>`+
       tbl(['Item','Supplier','num:Warehouse (bx)','num:On order (bx)','num:Sold / month (bx)','num:Cover after delivery'],D.over.map(r=>`<tr><td><span class="icode">${esc(r.it.sku||'')}</span>${esc(r.it.name)}</td><td>${esc(r.sup.name)}</td><td class="num tnum">${bxs(r.oh,r.it)}</td><td class="num tnum">${bxs(r.oo,r.it)}</td><td class="num tnum">${r.use?bxs(Math.round(r.use),r.it):'0'}</td><td class="num tnum" style="color:var(--warn);font-weight:700">${r.cover==null?'no sales':Math.round(r.cover/30)+' months'}</td></tr>`),'Nothing over-ordered.');
   }
-  v.querySelectorAll('[data-pitab]').forEach(b=>b.onclick=()=>{PI.tab=b.dataset.pitab;vPurch(v);});
+  v.querySelectorAll('[data-pitab]').forEach(b=>b.onclick=()=>{PI.tab=b.dataset.pitab;vPurch(v,emb);});
 }
 function piExcel(D){if(!window.XLSX)return toast('Spreadsheet library still loading — try again',true);const wb=XLSX.utils.book_new();const add=(n,a)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a),n);
   const bx=(pk,it)=>ppc(it)?Math.round(pk/ppc(it)*100)/100:pk;
@@ -4198,7 +4199,7 @@ function renderView(){
   document.getElementById('pageSub').textContent=PAGE[route][1];
   const v=document.getElementById('view');
   {const r0=route;setTimeout(()=>pageFilterInit(v,r0),80);setTimeout(()=>pageFilterInit(v,r0),1500);}
-  ({dashboard:vDash,reports:vReports,stockstatus:vStockStatus,purchasing:vPurch,insights:v=>{perfTab='insights';vPerf(v);},perf:vPerf,transfers:vTransfers,orders:vOrders,stocktake:vStock,adjustments:v=>{saTab='writeoff';route='stockadj';vStockAdj(v);},freight:vFreight,receipts:vReceipts,expiry:vExpiry,sales:vSales,invoices:v=>{salesTab='invoice';route='sales';vSales(v);},catalog:vCatalog,labels:vLabels,cash:vCash,online:vOnline,stockadj:vStockAdj,mfg:vMfg,warehouse:vWarehouse,suppliers:vSuppliers,locations:vLocations,users:vUsers,audit:vAudit,settings:vSettings}[route]||vDash)(v);
+  ({dashboard:vDash,reports:vReports,stockstatus:vStockStatus,purchasing:v=>{repTab='purchases';route='reports';vReports(v);},insights:v=>{perfTab='insights';vPerf(v);},perf:vPerf,transfers:vTransfers,orders:vOrders,stocktake:vStock,adjustments:v=>{saTab='writeoff';route='stockadj';vStockAdj(v);},freight:vFreight,receipts:vReceipts,expiry:vExpiry,sales:vSales,invoices:v=>{salesTab='invoice';route='sales';vSales(v);},catalog:vCatalog,labels:vLabels,cash:vCash,online:vOnline,stockadj:vStockAdj,mfg:vMfg,warehouse:vWarehouse,suppliers:vSuppliers,locations:vLocations,users:vUsers,audit:vAudit,settings:vSettings}[route]||vDash)(v);
 }
 const PF_Q={};
 function pageFilterInit(v,r){if(!v||!document.body.contains(v)||route!==r)return;if(document.getElementById('pf-bar'))return;
@@ -4372,7 +4373,8 @@ function reportData(){
 }
 
 function repTabs(){const t=[{id:'movement',label:'Stock movement',icon:I.transfer},{id:'purchases',label:'Purchases',icon:I.order},{id:'stocktake',label:'Stock take',icon:I.stocktake},{id:'losses',label:'Losses',icon:I.alert}];if(hasX('sales'))t.push({id:'sales',label:'Sales & invoices',icon:I.cost});return t;}
-function vReports(v){
+function vReports(v){vReportsBase(v);if(repTab==='purchases'){const el=document.getElementById('rep-pi');if(el){try{vPurch(el,true);}catch(e){console.error('purchasing insights',e);}}}}
+function vReportsBase(v){
   const R=reportData();
   if(!repTabs().some(t=>t.id===repTab))repTab='movement';
   const scopeLabel=scoped()?(MYLOCS.map(id=>loc(id).code).join(', ')||'your centres'):'all centres';
@@ -4441,7 +4443,8 @@ function vReports(v){
     <!-- ===== PURCHASES ===== -->
     <div class="section-head"><h2>${svg(I.order,17)} Purchases</h2></div>
     <div class="tiles">
-      <div class="tile accent"><div class="lbl">${svg(I.cost,14)} Purchased value</div><div class="val tnum">${money0(R.purchVal)}</div><div class="meta">at cost</div></div>
+      <div class="tile accent"><div class="lbl">${svg(I.cost,14)} Received value</div><div class="val tnum">${money0(R.purchVal)}</div><div class="meta">goods received in the period, at cost</div></div>
+      <div class="tile"><div class="lbl">${svg(I.order,14)} Ordered value</div><div class="val tnum">${money0(R.visO.filter(o=>o.status!=='cancelled').reduce((a,o)=>a+(o.lines||[]).filter(l=>matchCat(l.item_id)).reduce((b,l)=>b+(+l.qty||0)*(+l.unit_cost||0),0),0))}</div><div class="meta">purchase orders raised in the period</div></div>
       <div class="tile"><div class="lbl">${svg(I.box,14)} Units purchased</div><div class="val tnum">${R.purchUnits.toLocaleString()}</div><div class="meta">received into stock</div></div>
       <div class="tile"><div class="lbl">${svg(I.receipt,14)} Receipts</div><div class="val tnum">${R.visRcpt.length}</div><div class="meta">goods received</div></div>
       <div class="tile"><div class="lbl">${svg(I.calendar,14)} Avg / month</div><div class="val tnum">${money0(R.purchVal/Math.max(1,monthKeys().length))}</div><div class="meta">over the period</div></div>
@@ -4452,6 +4455,7 @@ function vReports(v){
       <div class="card pad chart-card"><h3>Purchases by category (value) <span class="chint no-print">· click to filter</span></h3><div class="chart-box"><canvas id="ch-purcat"></canvas></div></div>
     </div>
     ${(()=>{const pc={};(R.visRcpt||[]).forEach(r=>{const cn=(r.supplier||'—');(pc[cn]=pc[cn]||0);(r.lines||[]).forEach(l=>{if(matchCat(l.item_id))pc[cn]+=l.qty*(l.unit_cost||0);});});const rows=Object.entries(pc).sort((a,b)=>b[1]-a[1]);return rows.length?`<div class="section-head" style="margin-top:6px"><h3 style="font-size:14px">Purchases by supplier</h3></div><div class="tablewrap"><table><thead><tr><th>Supplier</th><th class="num">Value (cost)</th></tr></thead><tbody>${rows.map(([n,vv])=>`<tr><td>${esc(n)}</td><td class="num tnum">${money(vv)}</td></tr>`).join('')}</tbody></table></div>`:'';})()}
+    <div id="rep-pi"></div>
     `:''}
 
     ${repTab==='stocktake'?`
