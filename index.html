@@ -28,7 +28,9 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
-const APP_VERSION='2026.12.10-2';
+/* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
+if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
+const APP_VERSION='2026.12.10-3';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1372,7 +1374,7 @@ function openItemCheck(q0,from,to,after){
     <div id="ic-res" style="margin-top:10px;max-height:52vh;overflow:auto"></div>`,{okLabel:'Done',cancelLabel:'Close',onOk:()=>{if(after)after();}});
   const q=document.getElementById('ic-q'),res=document.getElementById('ic-res');
   const draw=()=>{const v=(q.value||'').trim().toLowerCase();if(v.length<2){res.innerHTML='<div class="hint">Type at least 2 letters.</div>';return;}
-    const hits=(S.allItems||S.items).filter(i=>i.name.toLowerCase().includes(v)||String(i.sku||'').toLowerCase().includes(v)||String(i.barcode||'').toLowerCase()===v).slice(0,15);
+    const hits=(S.allItems||S.items).filter(i=>i.name.toLowerCase().winc(v)||String(i.sku||'').toLowerCase().winc(v)||String(i.barcode||'').toLowerCase()===v).slice(0,15);
     res.innerHTML=hits.length?hits.map(it=>{const R=itemWhy(it,from,to);const blocked=R.some(r=>!r.ok&&!/on hand/.test(r.t));
       return `<div style="border:1px solid var(--border);border-left:4px solid ${blocked?'var(--crit)':'var(--good)'};border-radius:10px;padding:9px 11px;margin-bottom:8px">
         <div style="display:flex;gap:8px;align-items:center"><span class="icode">${esc(it.sku||'')}</span><b style="flex:1">${esc(it.name)}</b><span style="font-size:12px;font-weight:700;color:${blocked?'var(--crit)':'var(--good)'}">${blocked?'Not in the list':'Can be used'}</span></div>
@@ -1976,7 +1978,7 @@ function navRecents(){return NAVUI.recent.filter(id=>id!==route).map(navItem).fi
 function navToggleFav(id){const i=NAVUI.fav.indexOf(id);if(i>=0)NAVUI.fav.splice(i,1);else NAVUI.fav.push(id);navSaveFav();renderNav();
   const n=NAV.find(x=>x.id===id);toast(i>=0?`Removed ${n?n.label:''} from Favourites`:`Added ${n?n.label:''} to Favourites`);
   if(route==='dashboard'){const hs=document.getElementById('homeShortcuts');if(hs)hs.outerHTML=homeShortcuts();}}
-function navMatch(n,q){return !q||(n.label+' '+n.group+' '+(n.kw||'')).toLowerCase().includes(q);}
+function navMatch(n,q){return !q||(n.label+' '+n.group+' '+(n.kw||'')).toLowerCase().winc(q);}
 function navItemHtml(n,fav){const b=navBadge(n);const on=NAVUI.fav.includes(n.id);
   return `<button class="nav-item ${route===n.id?'active':''}" data-route="${n.id}" title="${esc(n.label)}">${svg(n.icon)}<span class="ni-label">${n.label}</span>${b?`<span class="badge-count">${b}</span>`:''}<span class="ni-star${on?' on':''}" data-navfav="${n.id}" role="button" tabindex="-1" title="${on?'Remove from':'Add to'} Favourites" aria-label="${on?'Remove from':'Add to'} Favourites">${svg(I.star,14)}</span></button>`;}
 function renderNav(){
@@ -2387,7 +2389,7 @@ function bbrRows(L){const out=[];const t=today();
     c.batches.forEach(b=>{const dl=daysToExp(b.expiry);out.push({lc,id,it,exp:b.expiry,dl,qty:b.qty,ref:b.ref||'',rc:b.rc,st:dl<0?'expired':dl<=30?'d30':dl<=90?'d90':'later'});});
     if(c.untracked>0.5)out.push({lc,id,it,exp:null,dl:null,qty:c.untracked,ref:'',rc:null,st:'none'});});
   return out;}
-function bbrFiltered(L){const q=bbrQ.trim().toLowerCase();return bbrRows(L).filter(r=>(bbrF==='all'||r.st===bbrF)&&(!bbrCat||(r.it.category||'')===bbrCat)&&(!q||(r.it.name+' '+(r.it.sku||'')+' '+(r.it.barcode||'')+' '+r.ref).toLowerCase().includes(q)))
+function bbrFiltered(L){const q=bbrQ.trim().toLowerCase();return bbrRows(L).filter(r=>(bbrF==='all'||r.st===bbrF)&&(!bbrCat||(r.it.category||'')===bbrCat)&&(!q||(r.it.name+' '+(r.it.sku||'')+' '+(r.it.barcode||'')+' '+r.ref).toLowerCase().winc(q)))
   .sort((a,b)=>(a.exp?0:1)-(b.exp?0:1)||String(a.exp||'').localeCompare(String(b.exp||''))||a.it.name.localeCompare(b.it.name));}
 /* a received PO whose best-before dates are missing: enter them again, line by line (or one date for all) */
 function bbrFromPO(L,done){
@@ -2771,7 +2773,7 @@ function vLabels(v){
   lblItems();lblQueue();lblPreview();
   if(!v._lblResize){v._lblResize=true;window.addEventListener('resize',()=>{if(route==='labels')lblScale();});}
 }
-function lblFiltered(){const q=LBL.q.trim().toLowerCase();return S.items.filter(i=>i.active!==false&&(LBL.cat==='all'||i.category===LBL.cat)&&(!q||(i.name||'').toLowerCase().includes(q)||(i.sku||'').toLowerCase().includes(q)||String(i.barcode||'').includes(q))).sort((a,b)=>(a.name||'').localeCompare(b.name||''));}
+function lblFiltered(){const q=LBL.q.trim().toLowerCase();return S.items.filter(i=>i.active!==false&&(LBL.cat==='all'||i.category===LBL.cat)&&(!q||(i.name||'').toLowerCase().winc(q)||(i.sku||'').toLowerCase().winc(q)||String(i.barcode||'').includes(q))).sort((a,b)=>(a.name||'').localeCompare(b.name||''));}
 function lblItems(){const el=document.getElementById('lbl-items');if(!el)return;const list=lblFiltered();const _st=el.scrollTop,_ct=(document.querySelector('.content')||{}).scrollTop;requestAnimationFrame(()=>{el.scrollTop=_st;const c=document.querySelector('.content');if(c&&_ct!=null)c.scrollTop=_ct;});
   el.innerHTML=list.length?list.slice(0,300).map(it=>{const inQ=LBL.lines.some(l=>l.id===it.id);return `<div class="lbl-it"><div class="lbl-it-t"><div class="nm"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div><div class="mono sub">${it.price?money(it.price):''}</div></div><button class="btn sm${inQ?'':' primary'}" data-lbadd="${it.id}">${inQ?`${svg(I.plus,13)} 1 more`:`${svg(I.plus,13)} Add`}</button></div>`;}).join('')+(list.length>300?`<div class="hint" style="padding:8px">Showing 300 of ${list.length}. Narrow the search to see more.</div>`:''):`<div class="empty" style="padding:26px">${svg(I.search,26)}<div>No items match.</div></div>`;
   el.querySelectorAll('[data-lbadd]').forEach(b=>b.onclick=()=>{lblAdd(b.dataset.lbadd,1);lblItems();lblQueue();lblPreview();});}
@@ -3479,7 +3481,7 @@ function ooCpFilter(){const el=document.getElementById('oo-cpf');if(!el)return;c
   el.innerHTML=ks.length?`<div class="st-chips" style="margin:0 0 10px"><span style="font-size:12px;font-weight:700;color:var(--muted);align-self:center">Collection point:</span><button type="button" class="st-chip${!ooCp?' on':''}" data-oocp="">All<b>${ooRows.length}</b></button>${ks.map(k=>`<button type="button" class="st-chip${ooCp===k?' on':''}" data-oocp="${esc(k)}">${esc(k)}<b>${m[k]}</b></button>`).join('')}</div>`:'';
   el.querySelectorAll('[data-oocp]').forEach(b=>b.onclick=()=>{ooCp=b.dataset.oocp;ooCpFilter();ooDraw();});}
 function ooFiltered(){const q=(ooQ||'').trim().toLowerCase();const base=ooCp?ooRows.filter(o=>(o.collection_point||'').trim()===ooCp):ooRows;if(!q)return base;
-  return base.filter(o=>[o.order_no,o.customer_name,o.email,o.phone,o.suburb,o.address,o.note,o.collection_point,...(o.lines||[]).map(l=>l.name+' '+(l.sku||'')+' '+(l.note||''))].join(' ').toLowerCase().includes(q));}
+  return base.filter(o=>[o.order_no,o.customer_name,o.email,o.phone,o.suburb,o.address,o.note,o.collection_point,...(o.lines||[]).map(l=>l.name+' '+(l.sku||'')+' '+(l.note||''))].join(' ').toLowerCase().winc(q));}
 function ooDraw(){
   const body=document.getElementById('oo-body');if(!body)return;const L=ooFiltered();const many=!ooCentre&&ooCentres().length>1;
   if(!L.length){body.innerHTML=`<div class="card empty">${svg(I.inbox||I.order,30)}<div>${ooRows.length?'No orders match your search.':ooTab==='active'?'No active online orders right now.':ooTab==='stale'?'No old open orders — nothing to tidy up.':'No completed online orders in this period.'}</div><div class="hint" style="margin-top:6px">Orders come in from Square every 10 minutes — or click <b>Refresh</b>.</div></div>`;return;}
@@ -3830,7 +3832,7 @@ async function vWarehouse(v){
   if(whTab==='alloc')whAlloc(body);else if(whTab==='req')whRequests(body);else whPlan(body);
 }
 function whSearchBar(extra){return `<div class="toolbar" style="margin-bottom:10px"><div class="search" style="max-width:360px">${svg(I.search,16)}<input id="wh-q" placeholder="Search code or name…" value="${esc(whQ)}"></div>${extra||''}</div>`;}
-function whMatch(it){const q=whQ.trim().toLowerCase();return !q||String(it.sku||'').toLowerCase().includes(q)||String(it.name||'').toLowerCase().includes(q);}
+function whMatch(it){const q=whQ.trim().toLowerCase();return !q||String(it.sku||'').toLowerCase().winc(q)||String(it.name||'').toLowerCase().winc(q);}
 function whAlloc(el){
   const mgr=whMgr();const hub=whHub();const rows=whData.alloc;
   const byItem={};rows.forEach(r=>{(byItem[r.item_id]=byItem[r.item_id]||[]).push(r);});
@@ -3960,7 +3962,7 @@ function ipOpen(el,trig,refresh,first){
   const inp=panel.querySelector('input'),list=panel.querySelector('.ip-list');let shown=[],hi=0;
   const curV=el.tagName==='SELECT'?el.value:el.value.trim();
   const draw=()=>{const q=inp.value.trim().toLowerCase();
-    shown=opts.filter(o=>!q||o.c.toLowerCase().includes(q)||o.n.toLowerCase().includes(q)).sort((a,b)=>q?((b.c.toLowerCase().startsWith(q)?1:0)-(a.c.toLowerCase().startsWith(q)?1:0)):0).slice(0,400);
+    shown=opts.filter(o=>!q||(o.c+' '+o.n).toLowerCase().winc(q)).sort((a,b)=>q?((b.c.toLowerCase().startsWith(q)?1:0)-(a.c.toLowerCase().startsWith(q)?1:0)):0).slice(0,400);
     if(hi>=shown.length)hi=Math.max(0,shown.length-1);
     list.innerHTML=shown.length?shown.map((o,i)=>`<div class="ip-row${hasA?'':' noav'}${i===hi?' hi':''}${o.v===curV?' sel':''}" data-i="${i}" role="option"><span class="ip-code">${esc(o.c)}</span><span class="ip-name">${esc(o.n)}</span>${hasA?`<span class="ip-av ${o.ac}">${esc(o.a)}</span>`:''}</div>`).join(''):`<div class="ip-none">No items match “${esc(inp.value)}”.</div>`;
     const h=list.querySelector('.hi');if(h)h.scrollIntoView({block:'nearest'});};
@@ -4002,7 +4004,7 @@ function pageFilterInit(v,r){if(!v||!document.body.contains(v)||route!==r)return
   v.insertBefore(bar,v.firstChild);const inp=bar.querySelector('#pf-q'),cnt=bar.querySelector('#pf-n');
   let busy=false,t=null;
   const apply=()=>{busy=true;try{const q=inp.value.trim().toLowerCase();PF_Q[r]=inp.value;let shown=0,tot=0;
-      v.querySelectorAll('tbody tr, .mf-card, .mf-pc').forEach(el=>{if(bar.contains(el))return;tot++;const hit=!q||el.textContent.toLowerCase().includes(q);const want=hit?'':'none';if(el.style.display!==want)el.style.display=want;if(hit)shown++;});
+      v.querySelectorAll('tbody tr, .mf-card, .mf-pc').forEach(el=>{if(bar.contains(el))return;tot++;const hit=!q||el.textContent.toLowerCase().winc(q);const want=hit?'':'none';if(el.style.display!==want)el.style.display=want;if(hit)shown++;});
       const txt=q?`${shown} of ${tot} shown`:'';if(cnt.textContent!==txt)cnt.textContent=txt;}
     finally{setTimeout(()=>{busy=false;},0);}};
   inp.oninput=()=>{clearTimeout(t);t=setTimeout(apply,150);};if(inp.value)apply();
@@ -4539,7 +4541,7 @@ function trList(){
   if(trTab==='open'&&trFilter==='__bo')list=list.filter(t=>!!t.backorder_of);
   else if(trTab==='open'&&trFilter!=='all')list=list.filter(t=>t.status===trFilter);
   if(trTab!=='open'){const ts=t=>String(t.received_at||t.cancelled_at||t.updated_at||t.dispatched_at||t.created_at||'');list=list.slice().sort((a,b)=>ts(b).localeCompare(ts(a)));}
-  if(q)list=list.filter(t=>t.code.toLowerCase().includes(q)||loc(t.from_location).name.toLowerCase().includes(q)||loc(t.to_location).name.toLowerCase().includes(q));
+  if(q)list=list.filter(t=>t.code.toLowerCase().winc(q)||loc(t.from_location).name.toLowerCase().winc(q)||loc(t.to_location).name.toLowerCase().winc(q));
   {const ids=new Set(list.map(t=>t.id));const kids={};list.forEach(t=>{if(t.backorder_of&&ids.has(t.backorder_of))(kids[t.backorder_of]=kids[t.backorder_of]||[]).push(t);});
     const out=[];const put=(t,d)=>{out.push(Object.assign(Object.create(t),{_depth:d}));(kids[t.id]||[]).forEach(k=>put(k,d+1));};
     list.filter(t=>!(t.backorder_of&&ids.has(t.backorder_of))).forEach(t=>put(t,0));list=out;}
@@ -4754,7 +4756,7 @@ async function openQuickTransfer(pre){
     setTimeout(()=>{const i=document.querySelector('#qt-lines [data-qtb="'+it.id+'"]');if(i){i.focus();i.select();}},30);};
   const search=()=>{const v=q.value.trim().toLowerCase();if(!v){res.style.display='none';return [];}
     const exact=pool().filter(i=>String(i.barcode||'').toLowerCase()===v||String(i.sku||'').toLowerCase()===v);
-    const hits=exact.length?exact:pool().filter(i=>i.name.toLowerCase().includes(v)||String(i.sku||'').toLowerCase().includes(v)||String(i.barcode||'').toLowerCase().includes(v)).slice(0,12);
+    const hits=exact.length?exact:pool().filter(i=>i.name.toLowerCase().winc(v)||String(i.sku||'').toLowerCase().winc(v)||String(i.barcode||'').toLowerCase().winc(v)).slice(0,12);
     res.innerHTML=hits.length?hits.map((i,ix)=>`<div data-qtadd="${i.id}" style="padding:9px 12px;cursor:pointer;display:flex;gap:10px;align-items:center;${ix?'border-top:1px solid var(--border)':''}"><span class="icode">${esc(i.sku||'')}</span><span style="flex:1">${esc(i.name)}</span><span class="tnum" style="font-size:12px;color:var(--muted)">${avBx(i)} ${ppc(i)?'bx':'pk'} here</span></div>`).join(''):`<div style="padding:10px 12px;color:var(--muted)">No item matches. <a href="#" data-itemcheck data-q="${esc(v)}" style="font-weight:600">Check why ›</a></div>`;
     res.style.display='';res.querySelectorAll('[data-qtadd]').forEach(d=>d.onclick=()=>add(item(d.dataset.qtadd)));return hits;};
   q.oninput=search;
@@ -4839,7 +4841,7 @@ function pkSplitHtml(t,l){const m=pkLocMap(t,l);const rows=pkSplit[l.id]||[];con
   const firstBx=ppc(it)?pk2boxWhole(Math.max(0,(+pkCounts[l.id]||0)-pkExtraPk(l.id)),it):Math.max(0,(+pkCounts[l.id]||0)-pkExtraPk(l.id));const over=pkExtraPk(l.id)>(+pkCounts[l.id]||0);
   return rows.map((r,i)=>`<div style="grid-column:1 / -1;display:flex;align-items:center;gap:6px;margin-top:3px"><span class="cap" style="flex:none">+ also from</span><select data-pksl="${l.id}|${i}" style="${st};flex:1">${opts(r.k)}</select><input type="number" min="0" step="1" data-pksq="${l.id}|${i}" value="${esc(r.qty)}" placeholder="bx" style="${st};width:70px;text-align:right"><span style="font-size:11px;color:var(--faint)">bx</span><button type="button" class="rm" data-pksx="${l.id}|${i}" title="Remove">${svg(I.x,14)}</button></div>`).join('')
     +`<div style="grid-column:1 / -1;display:flex;align-items:center;gap:8px;margin-top:3px;font-size:11.5px">${m.size>1?`<button type="button" class="btn sm" data-pksa="${l.id}" style="padding:2px 8px">+ Pick some from another location</button>`:''}${rows.length?`<span style="color:${over?'var(--crit)':'var(--muted)'}">${over?'More allocated to the other locations than the Pick total':`First location: <b>${firstBx}</b> bx`}</span>`:''}</div>`;}
-function renderPkRows(t,filter){const q=(filter||'').toLowerCase();let lines=(t.lines||[]).slice();const kk=s=>(s||'~~~~').toLowerCase();lines.sort((a,b)=>{const aa=kk(areaOf(t.from_location,a.item_id)),ba=kk(areaOf(t.from_location,b.item_id));if(aa!==ba)return aa<ba?-1:1;const ai=kk(aisleOf(t.from_location,a.item_id)),bi=kk(aisleOf(t.from_location,b.item_id));if(ai!==bi)return ai<bi?-1:1;return item(a.item_id).name.localeCompare(item(b.item_id).name);});if(q)lines=lines.filter(l=>{const it=item(l.item_id);return it.name.toLowerCase().includes(q)||String(it.sku||'').toLowerCase().includes(q)||String(it.barcode||'').toLowerCase().includes(q);});if(!lines.length)return `<div class="empty" style="padding:24px">${svg(I.search,30)}<div>No items match.</div></div>`;const hubP=isHub(t.from_location);const inpStyle='flex:1;padding:5px 8px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--muted);font-size:12px';
+function renderPkRows(t,filter){const q=(filter||'').toLowerCase();let lines=(t.lines||[]).slice();const kk=s=>(s||'~~~~').toLowerCase();lines.sort((a,b)=>{const aa=kk(areaOf(t.from_location,a.item_id)),ba=kk(areaOf(t.from_location,b.item_id));if(aa!==ba)return aa<ba?-1:1;const ai=kk(aisleOf(t.from_location,a.item_id)),bi=kk(aisleOf(t.from_location,b.item_id));if(ai!==bi)return ai<bi?-1:1;return item(a.item_id).name.localeCompare(item(b.item_id).name);});if(q)lines=lines.filter(l=>{const it=item(l.item_id);return it.name.toLowerCase().winc(q)||String(it.sku||'').toLowerCase().winc(q)||String(it.barcode||'').toLowerCase().winc(q);});if(!lines.length)return `<div class="empty" style="padding:24px">${svg(I.search,30)}<div>No items match.</div></div>`;const hubP=isHub(t.from_location);const inpStyle='flex:1;padding:5px 8px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--muted);font-size:12px';
   const areaOpts=(hubP?storeAreasAt(t.from_location):areasAt(t.from_location));const aisleOpts=aislesAt(t.from_location);
   const areaCtl=l=>hubP?`<select data-pkfrom="${l.id}" style="${inpStyle}"><option value="">— area —</option>${areaOpts.map(a=>`<option value="${esc(a)}"${a===(pkFrom[l.id]||'')?' selected':''}>${esc(a)}</option>`).join('')}</select>`:`<input list="pk-areas" data-pkfrom="${l.id}" value="${esc(pkFrom[l.id]||'')}" placeholder="area" style="${inpStyle}">`;
   const aisleCtl=l=>`<input list="pk-aisles" data-pkaisle="${l.id}" value="${esc(pkAisle[l.id]||'')}" placeholder="aisle" style="width:84px;padding:5px 8px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--muted);font-size:12px">`;
@@ -4874,7 +4876,7 @@ function pkSubPick(t,lineId){
       if(error)return toast(/add_transfer_line|schema cache/i.test(error.message||'')?'Run 116_transfer_substitutes.sql in Supabase first':error.message,true);
       toast((orig?item(id).name+' will be sent instead':item(id).name+' added')+(newAt(item(id),t.to_location)?' · added to '+loc(t.to_location).name+'’s range (switched on in Square within a few minutes)':''));closeOverlay();await refreshOps([t.from_location,t.to_location]);openPicking(t.id);}});
   const q=document.getElementById('ps-q'),sel=document.getElementById('ps-item');
-  const draw=()=>{const v=(q.value||'').trim().toLowerCase();const list=v?pool.filter(i=>i.name.toLowerCase().includes(v)||String(i.sku||'').toLowerCase().includes(v)||String(i.barcode||'').toLowerCase()===v).slice(0,60):(sameCat.length?sameCat:pool).slice(0,60);
+  const draw=()=>{const v=(q.value||'').trim().toLowerCase();const list=v?pool.filter(i=>i.name.toLowerCase().winc(v)||String(i.sku||'').toLowerCase().winc(v)||String(i.barcode||'').toLowerCase()===v).slice(0,60):(sameCat.length?sameCat:pool).slice(0,60);
     sel.innerHTML=list.map((i,ix)=>`<option value="${i.id}"${ix===0?' selected':''}>${esc(i.sku||'')} — ${esc(i.name)} · ${ppc(i)?boxDec(srcOH(t.from_location,i.id),i)+' bx':srcOH(t.from_location,i.id)} here${newAt(i,t.to_location)?' · NEW for '+esc(loc(t.to_location).name)+' — will be added there':''}</option>`).join('');};
   q.oninput=draw;q.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const b=document.getElementById('ps-bx');if(b){b.focus();b.select();}}};draw();setTimeout(()=>q.focus(),50);
 }
@@ -5184,7 +5186,7 @@ function vOrders(v){
 function oList(){
   const q=oSearch.toLowerCase();let list=S.orders.filter(o=>(!scoped()||mine(o.location_id))&&oTabOf(o)===oTab);
   if(oTab!=='open'){const ts=o=>String(o.received_at||o.cancelled_at||o.updated_at||o.created_at||'');list=list.slice().sort((a,b)=>ts(b).localeCompare(ts(a)));}
-  if(q)list=list.filter(o=>o.code.toLowerCase().includes(q)||supplier(o.supplier_id).name.toLowerCase().includes(q));
+  if(q)list=list.filter(o=>o.code.toLowerCase().winc(q)||supplier(o.supplier_id).name.toLowerCase().winc(q));
   document.getElementById('list').innerHTML=list.length?`<div class="tablewrap"><table><thead><tr><th>Order</th><th>Supplier</th><th>Into</th><th>Status</th><th>ETA</th><th class="num">Value</th></tr></thead><tbody>${list.map(o=>`<tr class="clickable" data-order="${o.id}"><td><span class="mono">${o.code}</span></td><td>${esc(supplier(o.supplier_id).name)}</td><td>${loc(o.location_id).code}</td><td>${oPill(o.status,o)}</td><td style="font-size:12.5px;color:${daysUntil(o.expected_on)<0&&o.status!=='received'?'var(--crit)':'var(--muted)'}">${o.status==='received'?'—':fmtDate(o.expected_on)}</td><td class="num tnum">${money(oValue(o))}</td></tr>`).join('')}</tbody></table></div>`:`<div class="card empty">${svg(I.order,38)}<div>${oTab==='completed'?'No received orders'+(q?' match':' yet')+'.':oTab==='cancelled'?'No cancelled orders'+(q?' match':'')+'.':'No open orders'+(q?' match':'')+'.'}</div></div>`;
 }
 /* the supplier's use-by dates for a PO (from their invoice / packing slip / email) — offered when receiving */
@@ -5353,7 +5355,7 @@ async function pEd(){
 function poDraw(){const body=document.getElementById('pof-body');if(!body)return;
   const pl=(document.getElementById('po-loc')||{}).value;const cx=(window._poCtx&&window._poCtx.loc===pl)?window._poCtx.map:null;
   const on={};poLines.forEach(l=>on[l.item]=l);const q=poF.q.trim().toLowerCase();
-  let list=poRowsData(pl).filter(i=>(!poF.cat||(i.category||'')===poF.cat)&&(!q||(i.name+' '+(i.sku||'')+' '+(i.barcode||'')).toLowerCase().includes(q)));
+  let list=poRowsData(pl).filter(i=>(!poF.cat||(i.category||'')===poF.cat)&&(!q||(i.name+' '+(i.sku||'')+' '+(i.barcode||'')).toLowerCase().winc(q)));
   const cover=i=>{const c=cx&&cx[i.id];if(!c)return null;const mo=c.u6/6;return mo>0?(c.oh+c.inc)/mo:null;};
   if(poF.show==='ordered')list=list.filter(i=>on[i.id]);
   if(poF.show==='low')list=list.filter(i=>{const v=cover(i);return v!=null&&v<2;});
@@ -5503,7 +5505,7 @@ async function newStock(){
   let MODE='cat';const SEL=new Set();
   const pool=()=>{const lc=ls.value;return S.items.filter(i=>i.active!==false&&!stCatExcl(i.category)).sort((a,b)=>(onHand(lc,b.id)>0)-(onHand(lc,a.id)>0)||String(a.name).localeCompare(String(b.name)));};
   const idraw=()=>{if(MODE!=='items')return;const lc=ls.value;const q=(document.getElementById('st-iq').value||'').trim().toLowerCase();
-    const res=(q?pool().filter(i=>(i.name+' '+(i.sku||'')+' '+(i.barcode||'')).toLowerCase().includes(q)):pool()).slice(0,60);
+    const res=(q?pool().filter(i=>(i.name+' '+(i.sku||'')+' '+(i.barcode||'')).toLowerCase().winc(q)):pool()).slice(0,60);
     document.getElementById('st-ires').innerHTML=res.length?res.map(i=>`<label style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--border);cursor:pointer;font-size:13px"><input type="checkbox" data-sti="${i.id}"${SEL.has(i.id)?' checked':''}><span style="flex:1"><span class="icode">${esc(i.sku||'')}</span>${esc(i.name)}</span><span style="color:var(--faint);font-size:12px">${esc(i.category||'')} · ${onHand(lc,i.id)} on hand</span></label>`).join(''):`<div style="padding:12px;color:var(--faint);font-size:13px">No items match.</div>`;
     document.getElementById('st-isel').innerHTML=[...SEL].map(id=>`<span class="tag" style="display:inline-flex;gap:6px;align-items:center">${esc(item(id).name)} <button type="button" data-stix="${id}" style="border:0;background:none;cursor:pointer;color:var(--crit)">✕</button></span>`).join('');
     document.getElementById('st-n').textContent=SEL.size?`— ${SEL.size} selected`:'';
@@ -5516,7 +5518,7 @@ async function newStock(){
   document.querySelectorAll('[data-stm]').forEach(b=>b.onclick=()=>setMode(b.dataset.stm));setMode('cat');
   const iq=document.getElementById('st-iq');iq.oninput=idraw;
   iq.onkeydown=e=>{if(e.key!=='Enter')return;e.preventDefault();const v=iq.value.trim().toLowerCase();if(!v)return;
-    const hit=pool().find(i=>String(i.barcode||'').toLowerCase()===v||String(i.sku||'').toLowerCase()===v)||(()=>{const r=pool().filter(i=>(i.name+' '+(i.sku||'')).toLowerCase().includes(v));return r.length===1?r[0]:null;})();
+    const hit=pool().find(i=>String(i.barcode||'').toLowerCase()===v||String(i.sku||'').toLowerCase()===v)||(()=>{const r=pool().filter(i=>(i.name+' '+(i.sku||'')).toLowerCase().winc(v));return r.length===1?r[0]:null;})();
     if(!hit)return toast('No single item matches “'+iq.value+'”',true);SEL.add(hit.id);iq.value='';idraw();toast('Added '+hit.name);};
   go.onclick=async()=>{
     if(MODE==='items'){if(!SEL.size)return toast('Choose at least one item',true);go.disabled=true;
@@ -5941,7 +5943,7 @@ async function openSquareCompare(itemId){
 function renderStRows(st,editable,filter){
   const q=(filter||'').toLowerCase();
   let lines=st.lines||[];
-  if(q)lines=lines.filter(l=>{const it=item(l.item_id);return it.name.toLowerCase().includes(q)||String(it.sku||'').toLowerCase().includes(q)||String(it.barcode||'').toLowerCase().includes(q);});
+  if(q)lines=lines.filter(l=>{const it=item(l.item_id);return it.name.toLowerCase().winc(q)||String(it.sku||'').toLowerCase().winc(q)||String(it.barcode||'').toLowerCase().winc(q);});
   if(editable&&stFilt==='todo')lines=lines.filter(l=>!stIsDone(l.id));
   else if(editable&&stFilt==='done')lines=lines.filter(l=>stIsDone(l.id));
   else if(editable&&stFilt==='mine')lines=lines.filter(stIsMine);
@@ -6049,7 +6051,7 @@ let stScanLast={code:'',t:0}, stScanOpen=false;
 /* ---- an item that isn't in the count (e.g. added to the catalogue after the count started): add it (migration 77) ---- */
 function stItemInScope(st,it){if(stCatExcl(it.category))return false;if(stIsSpot(st))return hasX('stocktake.manage')&&!HELPER;return !st.category||it.category===st.category;}
 function stMissingMatches(st,q){const ql=String(q||'').trim().toLowerCase();if(ql.length<2)return [];const have=new Set((st.lines||[]).map(l=>l.item_id));
-  return S.items.filter(i=>!have.has(i.id)&&(String(i.sku||'').toLowerCase()===ql||String(i.barcode||'').toLowerCase()===ql||(i.name||'').toLowerCase().includes(ql)||String(i.sku||'').toLowerCase().includes(ql))).slice(0,6);}
+  return S.items.filter(i=>!have.has(i.id)&&(String(i.sku||'').toLowerCase()===ql||String(i.barcode||'').toLowerCase()===ql||(i.name||'').toLowerCase().winc(ql)||String(i.sku||'').toLowerCase().winc(ql))).slice(0,6);}
 function stMissingHtml(st,q){const m=stMissingMatches(st,q);if(!m.length)return '';
   return `<div class="st-miss"><div class="st-miss-h">${svg(I.info,15)} Not in this count yet — found in the catalogue:</div>${m.map(it=>{const ok=stItemInScope(st,it);return `<div class="st-miss-r"><div><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}<div class="st-scope">${esc(it.category||'No category')}${it.active===false?' · inactive in catalogue':''}</div></div>${ok?`<button type="button" class="btn sm primary" data-staddit="${it.id}">${svg(I.plus,14)} Add to this count</button>`:`<span class="st-scope">${stCatExcl(it.category)?'Not counted in stock takes':stIsSpot(st)?'Spot check — ask the Super Admin':'Different category — not part of this count'}</span>`}</div>`;}).join('')}</div>`;}
 async function stAddItemToCount(st,itemId,thenOpen){
@@ -6378,7 +6380,7 @@ function stByItemView(el,rows,opts){
   const ctr=r=>r.counters.length?r.counters.map(c=>`<div class="bi-c"><b>${esc(c.name)}</b>${c.helper?' <span class="tag">helper</span>':''} <span class="tnum bi-q">${c.qty}</span><span class="bi-m">${c.places.size?esc([...c.places].join(', ')):''}${c.dates.size?(c.places.size?' · ':'')+'BB '+[...c.dates].sort().map(d=>fmtDate(d)).join(', '):''}${c.entries>1?` · ${c.entries} entries`:''}</span></div>`).join(''):`<span class="bi-m">${r.cnt==null?'Not counted yet':'—'}</span>`;
   const draw=()=>{let L=rows.slice();const ql=q.toLowerCase();
     if(f==='counted')L=L.filter(r=>r.cnt!=null);else if(f==='todo')L=L.filter(r=>r.cnt==null);else if(f==='var')L=L.filter(r=>r.v);else if(f==='multi')L=L.filter(r=>r.counters.length>1);
-    if(ql)L=L.filter(r=>String(r.it.name).toLowerCase().includes(ql)||String(r.it.sku||'').toLowerCase().includes(ql)||r.counters.some(c=>c.name.toLowerCase().includes(ql)));
+    if(ql)L=L.filter(r=>String(r.it.name).toLowerCase().winc(ql)||String(r.it.sku||'').toLowerCase().winc(ql)||r.counters.some(c=>c.name.toLowerCase().winc(ql)));
     L.sort(sort==='val'?(a,b)=>Math.abs(b.val)-Math.abs(a.val)||String(a.it.name).localeCompare(String(b.it.name)):(a,b)=>String(a.it.name).localeCompare(String(b.it.name)));
     const lab={counted:'Counted',var:'With variance',multi:'Counted by 2+ people',todo:'Not counted',all:'All items'};
     const n={counted:cn.length,var:va.length,multi:rows.filter(r=>r.counters.length>1).length,todo:rows.length-cn.length,all:rows.length};
@@ -6481,7 +6483,7 @@ async function openStVarianceReport(st){
     return `<div class="sr-ents">${E.map(e=>`<div class="sr-ent"><div><b>${esc(e.actor_name||'—')}</b>${e.is_helper?' <span class="tag">helper</span>':''}<div class="m" style="font-size:11px">${fmtDT(e.ts)}</div></div><div>${act[e.action]||esc(e.action)} ${e.qty!=null&&e.action!=='details'?`<b class="tnum">${e.qty}</b>`:''}<div class="m" style="font-size:11px">${esc(e.device||'')}</div></div><div class="tnum">${e.action==='details'?'':`${e.before_qty==null?'—':e.before_qty} → <b>${e.after_qty==null?'—':e.after_qty}</b>`}</div><div>${esc([e.area,e.aisle].filter(Boolean).join(' · ')||'—')}</div><div class="m">${e.splits&&e.splits.length?e.splits.map(s=>esc(s.qty+' × '+fmtDate(s.exp))).join(', '):e.expiry?'BB '+fmtDate(e.expiry):''}</div></div>`).join('')}</div>`;};
   const list=()=>{let L=R.slice();const ql=q.toLowerCase();
     if(filt==='var')L=L.filter(r=>r.kind==='short'||r.kind==='over');else if(filt==='typed')L=L.filter(r=>r.flags.length);else if(filt!=='all')L=L.filter(r=>r.kind===filt);
-    if(ql)L=L.filter(r=>String(r.it.name).toLowerCase().includes(ql)||String(r.it.sku||'').toLowerCase().includes(ql)||r.names.some(n=>n.toLowerCase().includes(ql)));
+    if(ql)L=L.filter(r=>String(r.it.name).toLowerCase().winc(ql)||String(r.it.sku||'').toLowerCase().winc(ql)||r.names.some(n=>n.toLowerCase().winc(ql)));
     L.sort(sort==='val'?(a,b)=>Math.abs(b.val)-Math.abs(a.val)||Math.abs(b.v||0)-Math.abs(a.v||0):sort==='units'?(a,b)=>Math.abs(b.v||0)-Math.abs(a.v||0):(a,b)=>String(a.it.name).localeCompare(String(b.it.name)));
     if(!L.length)return `<div class="card empty"><div>${filt==='var'?'No variances — every counted item matched the system.':'Nothing matches.'}</div></div>`;
     return L.slice(0,800).map(r=>{const show=openAll||r.kind==='short'||r.kind==='over';return `<div class="sr-item ${r.kind}" data-sri="${r.l.id}"><div class="sr-h"><div class="n"><span class="icode">${esc(r.it.sku||'')}</span>${esc(r.it.name)}<div style="font-size:11.5px;color:var(--muted);font-weight:500;margin-top:2px">${r.names.length?'Counted by '+r.names.map(esc).join(', '):'Not counted'}${r.l.area?' · '+esc([r.l.area,r.l.aisle].filter(Boolean).join(' · ')):''}</div>${r.l.moved_during?`<div style="font-size:11.5px;color:var(--muted);font-weight:500;margin-top:2px">Counted while trading${r.l.sys_at_count_at?' at '+fmtDT(r.l.sys_at_count_at):''}: ${r.l.moved_during>0?'+'+r.l.moved_during:r.l.moved_during} moved before finalising → final stock <b>${r.l.final_qty??'—'}</b></div>`:''}${r.flags.map(f=>`<div class="stl-typed">${svg(I.alert,12)} Typed best-before ${fmtDate(f.entered)} by ${esc(f.actor_name||'—')} — system had ${(f.known||[]).map(d=>fmtDate(d)).join(', ')||'—'}${f.reviewed_at?' · checked':''}</div>`).join('')}</div>
@@ -6814,7 +6816,7 @@ function vReceipts(v){
 }
 function rcList(){
   const q=rcSearch.toLowerCase();let list=S.receipts.filter(r=>!scoped()||mine(r.location_id));
-  if(q)list=list.filter(r=>r.code.toLowerCase().includes(q)||(r.supplier||'').toLowerCase().includes(q));
+  if(q)list=list.filter(r=>r.code.toLowerCase().winc(q)||(r.supplier||'').toLowerCase().winc(q));
   document.getElementById('list').innerHTML=list.length?`<div class="tablewrap"><table><thead><tr><th>Receipt</th><th>Supplier</th><th>Into</th><th class="num">Total</th><th>Date</th></tr></thead><tbody>${list.map(r=>`<tr class="clickable" data-rcpt="${r.id}"><td><span class="mono">${r.code}</span></td><td>${esc(r.supplier||'—')}</td><td>${loc(r.location_id).code}</td><td class="num tnum">${money((r.lines||[]).reduce((s,l)=>s+l.qty*l.unit_cost,0))}</td><td style="color:var(--faint);font-size:12.5px">${fmtDate(r.received_on)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="card empty">${svg(I.receipt,38)}<div>No receipts yet.</div></div>`;
 }
 function openReceipt(id){
@@ -6942,7 +6944,7 @@ function ccList(tab){
     :tab==='slow'?live.filter(r=>+r.sold_365>0&&+r.sold_180<=0)
     :tab==='nocode'?live.filter(r=>noCode(ccItem(r)))
     :live.filter(r=>+r.centres_listed===0);
-  if(q)L=L.filter(r=>[r.name,r.sku,r.category].some(x=>String(x||'').toLowerCase().includes(q)));
+  if(q)L=L.filter(r=>[r.name,r.sku,r.category].some(x=>String(x||'').toLowerCase().winc(q)));
   return L;
 }
 const ccTabBar=counts=>`<div class="rep-tabs no-print" style="margin:0 0 10px;flex-wrap:wrap">${CC_TABS.map(t=>`<button class="rep-tab ${ccTab===t[0]?'active':''}" data-cct="${t[0]}">${t[1]} ${counts?`<span class="tag">${counts[t[0]]}</span>`:''}</button>`).join('')}<button class="rep-tab ${ccTab==='range'?'active':''}" data-cct="range">${svg(I.location,14)} Centre range</button></div>`;
@@ -7077,7 +7079,7 @@ function rgList(){
   const q=rgQ.trim().toLowerCase(),ids=rgLocIds(),n=ids.length;
   return rgPool().filter(i=>{
     if(rgCat!=='all'&&i.category!==rgCat)return false;
-    if(q&&![i.name,i.sku,i.category].some(x=>String(x||'').toLowerCase().includes(q)))return false;
+    if(q&&![i.name,i.sku,i.category].some(x=>String(x||'').toLowerCase().winc(q)))return false;
     if(rgShow==='on')return rgOnCount(i)===n;
     if(rgShow==='off')return rgOnCount(i)<n;
     if(rgShow==='need_on')return ids.some(l=>rgNeedsOn(i,l));
@@ -7235,7 +7237,7 @@ function catFiltered(){
   if(catNoPpc||catCat==='__noppc')list=list.filter(i=>!(i.pack_per_carton>0)&&!i.hidden&&i.active!==false);
   if(catCentre)list=list.filter(i=>sellsAt(i,catCentre)||onHand(catCentre,i.id)>0);   // that centre's range (hubs: everything)
   if(catCat!=='all'&&catCat!=='__noppc')list=list.filter(i=>i.category===catCat);
-  if(q)list=list.filter(i=>i.name.toLowerCase().includes(q)||(i.sku||'').toLowerCase().includes(q));
+  if(q)list=list.filter(i=>i.name.toLowerCase().winc(q)||(i.sku||'').toLowerCase().winc(q));
   if(catStock!=='all'&&S.stockLoaded){const f={instock:n=>n>0,zero:n=>n===0,neg:n=>n<0,none:n=>n<=0}[catStock];
     if(f)list=list.filter(i=>f(catOnHand(i)));
     else if(catStock==='noloc')list=list.filter(i=>catOnHand(i)>0&&!catLocSet(i.id));
@@ -8006,7 +8008,7 @@ function mfgBom(el){
   if(!mfgBomSel||!prods.some(p=>p.id===mfgBomSel))mfgBomSel=(prods.find(p=>!mRecipe(p.id).length&&p.active!==false)||prods[0]).id;
   if(!BOMW||BOMW.pid!==mfgBomSel)BOMW={pid:mfgBomSel,rows:mBomRowsOf(mfgBomSel),dirty:false};
   const ed=mfgCanEdit(),q=mfgBomQ.trim().toLowerCase();
-  const list=prods.filter(p=>!q||(mProdItem(p).name+' '+(mProdItem(p).sku||'')).toLowerCase().includes(q));
+  const list=prods.filter(p=>!q||(mProdItem(p).name+' '+(mProdItem(p).sku||'')).toLowerCase().winc(q));
   el.innerHTML=`<div class="mf-tb"><div class="banner info" style="margin:0;flex:1">${svg(I.catalog,16)}<div><b>Bill of materials</b> — the ingredients and quantities for <b>one batch</b> of each product. Production runs take these out of ingredient stock, and labels list them heaviest first.</div></div><button class="btn" id="bom-xls">${svg(I.receipt,16)} Export all BOMs</button></div>
     <div style="display:grid;grid-template-columns:280px minmax(0,1fr);gap:14px;align-items:start" class="mf-bomgrid">
       <div class="mf-panel" style="padding:10px"><div class="search" style="max-width:none;margin-bottom:8px">${svg(I.search,15)}<input id="bom-q" placeholder="Find a product…" value="${esc(mfgBomQ)}"></div>
@@ -8201,8 +8203,8 @@ function mBoldAllergens(txt,alg){const safe=esc(txt);if(!alg)return safe;const t
 function mfgTrace(el){
   const q=mfgTraceQ.trim().toLowerCase();
   let fin=[],ingLots=[];
-  if(q){fin=MFG.runs.filter(r=>r.status==='completed'&&(String(r.lot_code||'').toLowerCase().includes(q)||String(r.code).toLowerCase().includes(q)||String(mProdName(r.product_id)).toLowerCase().includes(q)));
-    ingLots=MFG.lots.filter(l=>String(l.lot_code||'').toLowerCase().includes(q)||String(mIng(l.ingredient_id).name).toLowerCase().includes(q)||String(mIng(l.ingredient_id).code).toLowerCase()===q);}
+  if(q){fin=MFG.runs.filter(r=>r.status==='completed'&&(String(r.lot_code||'').toLowerCase().winc(q)||String(r.code).toLowerCase().winc(q)||String(mProdName(r.product_id)).toLowerCase().winc(q)));
+    ingLots=MFG.lots.filter(l=>String(l.lot_code||'').toLowerCase().winc(q)||String(mIng(l.ingredient_id).name).toLowerCase().winc(q)||String(mIng(l.ingredient_id).code).toLowerCase()===q);}
   el.innerHTML=`<div class="toolbar"><div class="search" style="flex:1;max-width:520px">${svg(I.search,16)}<input id="mt-q" placeholder="Finished lot code, ingredient lot no, product or ingredient…" value="${esc(mfgTraceQ)}"></div><button class="btn" id="mt-x" ${fin.length||ingLots.length?'':'disabled'}>${svg(I.receipt,16)} Export</button></div>
     ${!q?`<div class="banner info">${svg(I.info,16)}<div><b>Forward:</b> type an ingredient lot no to see every finished lot it went into (for a supplier recall). <b>Backward:</b> type a finished lot code to see exactly which ingredient lots were used.</div></div>`:''}
     ${fin.length?`<div class="section-head"><h2>Finished lots</h2></div>${fin.map(r=>{const us=MFG.usage.filter(u=>u.run_id===r.id);return `<div class="card pad" style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><b class="mono">${esc(r.lot_code||r.code)}</b> · ${esc(mProdName(r.product_id))}</div><div style="font-size:12.5px;color:var(--muted)">Made ${fmtDate(r.mfg_date)} · ${mNum(r.actual_qty).toLocaleString()} packets · BB ${r.best_before?fmtDate(r.best_before):'—'} · ${r.reversed_at?'Reversed':mDispPill(r)}</div></div>
@@ -8381,7 +8383,7 @@ function mfgRuns(el){
   const q=mfgRunQ.trim().toLowerCase();
   const F={all:()=>true,planned:r=>r.status==='planned',in_progress:r=>r.status==='in_progress',hold:r=>r.status==='completed'&&!r.reversed_at&&r.disposition==='on_hold',released:r=>r.status==='completed'&&!r.reversed_at&&r.disposition==='released',rejected:r=>r.status==='completed'&&!r.reversed_at&&r.disposition==='rejected',cancelled:r=>r.status==='cancelled'||!!r.reversed_at};
   const L=[['all','All'],['planned','Planned'],['in_progress','In progress'],['hold','QC hold'],['released','Released'],['rejected','Rejected'],['cancelled','Cancelled / reversed']];
-  const list=MFG.runs.filter(F[mfgRunF]||F.all).filter(r=>!q||(r.code+' '+(r.lot_code||'')+' '+mProdName(r.product_id)).toLowerCase().includes(q)).sort((a,b)=>String(b.mfg_date||b.planned_date||'').localeCompare(String(a.mfg_date||a.planned_date||'')));
+  const list=MFG.runs.filter(F[mfgRunF]||F.all).filter(r=>!q||(r.code+' '+(r.lot_code||'')+' '+mProdName(r.product_id)).toLowerCase().winc(q)).sort((a,b)=>String(b.mfg_date||b.planned_date||'').localeCompare(String(a.mfg_date||a.planned_date||'')));
   el.innerHTML=`<div class="mf-tb"><div class="search">${svg(I.search,16)}<input id="mr-q" placeholder="Batch no, lot or product…" value="${esc(mfgRunQ)}"></div><div class="sp"></div>${mfgCanEdit()?`<button class="btn primary" id="mr-new">${svg(I.plus,16)} Plan a run</button>`:''}</div>
     <div class="mf-filters" style="margin-bottom:12px">${L.map(([k,l])=>`<button class="${mfgRunF===k?'on':''}" data-mrf="${k}">${l} <span style="opacity:.6">${MFG.runs.filter(F[k]).length}</span></button>`).join('')}</div>
     ${list.length?`<div class="tablewrap"><table><thead><tr><th>Batch / lot</th><th>Product</th><th>Date</th><th class="num">Packets</th><th style="width:130px">Yield</th><th>Best before</th><th>Status</th><th></th></tr></thead><tbody>${list.map(r=>{const pl=mPlanned(r),done=r.status==='completed',yp=done&&pl>0?Math.round(mNum(r.actual_qty)/pl*100):null;
@@ -8493,7 +8495,7 @@ function mfgCompleteRun(r){
 /* ---------- products as cards ---------- */
 function mfgProds(el){
   const q=mfgProdQ.trim().toLowerCase();
-  const list=MFG.prods.filter(p=>!q||(mProdItem(p).name+' '+(mProdItem(p).sku||'')).toLowerCase().includes(q)).sort((a,b)=>(b.active!==false)-(a.active!==false)||String(mProdItem(a).name).localeCompare(String(mProdItem(b).name)));
+  const list=MFG.prods.filter(p=>!q||(mProdItem(p).name+' '+(mProdItem(p).sku||'')).toLowerCase().winc(q)).sort((a,b)=>(b.active!==false)-(a.active!==false)||String(mProdItem(a).name).localeCompare(String(mProdItem(b).name)));
   el.innerHTML=`<div class="mf-tb"><div class="search">${svg(I.search,16)}<input id="mpq" placeholder="Search products…" value="${esc(mfgProdQ)}"></div><div class="sp"></div>${mfgCanEdit()?`<button class="btn primary" id="mpr-new">${svg(I.plus,16)} Add product</button>`:''}</div>
     ${list.length?`<div class="mf-grid">${list.map(p=>{const it=mProdItem(p),y=mYield(p),bc=mBatchCost(p.id),cpp=y>0?bc/y:null,pr=mNum(it.price),mg=cpp!=null&&pr>0?Math.round((pr-cpp)/pr*100):null,f=MFG.fg[p.item_id]||{},cm=mCanMake(p.id),nrec=mRecipe(p.id).length;
       return `<div class="mf-pc" data-mpe="${p.id}" style="${p.active===false?'opacity:.6':''}"><div style="display:flex;justify-content:space-between;gap:8px"><div style="min-width:0"><div class="nm">${esc(it.name)}</div><div class="sku">${esc(it.sku||'')}${p.net_weight?' · '+esc(p.net_weight):''}</div></div>${p.active===false?'<span class="mf-chip">Inactive</span>':mg!=null?`<span class="mf-chip ${mg>=40?'good':mg>=25?'warn':'crit'}">${mg}% margin</span>`:''}</div>
@@ -8513,7 +8515,7 @@ function mfgIngs(el){
   const q=mfgIngQ.toLowerCase(),t=today(),d30=mAddDays(t,30);
   const nextBB=g=>(MFG.lots.filter(l=>l.ingredient_id===g.id&&mNum(l.qty_left)>0&&l.best_before).sort((a,b)=>a.best_before.localeCompare(b.best_before))[0]||{}).best_before;
   const F={all:()=>true,low:g=>mNum(g.reorder_level)>0&&mStock(g.id)>0&&mStock(g.id)<=mNum(g.reorder_level),out:g=>mStock(g.id)<=0,exp:g=>{const b=nextBB(g);return b&&b<=d30;},inactive:g=>g.active===false};
-  const list=MFG.ing.filter(g=>(mfgIngF==='inactive'||g.active!==false)&&(F[mfgIngF]||F.all)(g)&&(!q||(g.name+' '+g.code+' '+(g.supplier||'')+' '+(g.category||'')).toLowerCase().includes(q)));
+  const list=MFG.ing.filter(g=>(mfgIngF==='inactive'||g.active!==false)&&(F[mfgIngF]||F.all)(g)&&(!q||(g.name+' '+g.code+' '+(g.supplier||'')+' '+(g.category||'')).toLowerCase().winc(q)));
   const val=MFG.ing.reduce((a,g)=>a+mStock(g.id)*mCpu(g),0);const ed=mfgCanEdit();
   el.innerHTML=`<div class="mf-tb"><div class="search">${svg(I.search,16)}<input id="mi-q" placeholder="Search ingredient, code, supplier…" value="${esc(mfgIngQ)}"></div><span class="mf-chip acc">Stock value ${money0(val)}</span><div class="sp"></div>
       ${ed?`<button class="btn" id="mi-tpl">${svg(I.receipt,16)} Template</button><button class="btn" id="mi-up">${svg(I.box,16)} Upload</button><input type="file" id="mi-upf" accept=".csv,.xlsx,.xls" hidden><button class="btn" id="mi-rec">${svg(I.inbox,16)} Receive delivery</button><button class="btn primary" id="mi-new">${svg(I.plus,16)} Add ingredient</button>`:''}</div>
@@ -9399,7 +9401,7 @@ async function renderAuditList(){
   let rows;try{rows=await fetchAudit();}catch(e){el.innerHTML=`<div class="card empty">${svg(I.alert,30)}<div>Could not load audit log: ${esc(e.message||e)}</div></div>`;return;}
   if(scoped())rows=rows.filter(a=>a.location_id&&mine(a.location_id));
   const q=auSearch.toLowerCase();
-  if(q)rows=rows.filter(a=>String(a.action||'').toLowerCase().includes(q)||auName(a).toLowerCase().includes(q));
+  if(q)rows=rows.filter(a=>String(a.action||'').toLowerCase().winc(q)||auName(a).toLowerCase().winc(q));
   const sysN=rows.filter(a=>!a.actor).length;if(!auSys)rows=rows.filter(a=>!!a.actor);   // system / Square entries hidden unless asked for
   window._auRows=rows;
   el.innerHTML=rows.length?`<div style="font-size:12px;color:var(--faint);margin-bottom:8px">${rows.length} record(s)${!auSys&&sysN?` · ${sysN} system entries hidden`:''}</div><div class="tablewrap"><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Centre</th></tr></thead><tbody>${rows.map(a=>`<tr><td style="white-space:nowrap;color:var(--muted);font-size:12.5px">${fmtDT(a.ts)}</td><td style="font-weight:600;white-space:nowrap">${a.actor?esc(pname(a.actor)):'<span style="color:var(--transit)">System · Square</span>'}</td><td>${esc(a.action)}</td><td style="color:var(--muted);font-size:12.5px;white-space:nowrap">${a.location_id?esc(loc(a.location_id).code):'—'}</td></tr>`).join('')}</tbody></table></div>`:`<div class="card empty">${svg(I.audit||I.receipt,34)}<div>No matching entries.</div></div>`;
@@ -9547,7 +9549,7 @@ function slCredits(el,warn){
   document.getElementById('cn-csv').onclick=()=>downloadCSV('credit_notes_'+slToday()+'.csv',['Credit note','Date','Invoice','Customer','Centre','Reasons','Subtotal','GST','Total','Status'],slCnFiltered().map(c=>{const i=invList.find(x=>x.id===c.invoice_id)||{};return[c.code,d10(c.issue_date),i.code||'',cnInvName(c),loc(c.location_id).code||'',cnReasonsText(c),(+c.subtotal||0).toFixed(2),(+c.gst||0).toFixed(2),(+c.total||0).toFixed(2),c.status];}));
   slCnList();
 }
-function slCnFiltered(){const q=cnSearch.trim().toLowerCase();return invCredits.filter(c=>(cnFilter==='all'||c.status===cnFilter)&&(!q||[c.code,(invList.find(x=>x.id===c.invoice_id)||{}).code,cnInvName(c),c.reason,c.notes,String(c.total)].some(x=>String(x||'').toLowerCase().includes(q))));}
+function slCnFiltered(){const q=cnSearch.trim().toLowerCase();return invCredits.filter(c=>(cnFilter==='all'||c.status===cnFilter)&&(!q||[c.code,(invList.find(x=>x.id===c.invoice_id)||{}).code,cnInvName(c),c.reason,c.notes,String(c.total)].some(x=>String(x||'').toLowerCase().winc(q))));}
 function slCnList(){
   const el=document.getElementById('cn-list');if(!el)return;const rows=slCnFiltered();
   const tot=r2(rows.filter(c=>c.status==='issued').reduce((s,c)=>s+(+c.total||0),0));
@@ -9736,7 +9738,7 @@ function slCustomers(el,warn){
   document.getElementById('sc-csv').onclick=()=>{const st=slCustStats();downloadCSV('customers_'+slToday()+'.csv',['Customer','ABN','Email','Phone','Address','Invoices','Invoiced','Balance','Overdue','Last invoice'],slCustFiltered().map(c=>{const s=st[c.id]||{};return[c.name,c.abn||'',c.email||'',c.phone||'',(c.address||'').replace(/\n/g,', '),s.n||0,r2(s.inv).toFixed(2),r2(s.bal).toFixed(2),r2(s.od).toFixed(2),s.last||''];}));};
   slCustList();
 }
-function slCustFiltered(){const q=slCustQ.trim().toLowerCase();let rows=slAllCust.filter(c=>c.active!==false);if(q)rows=rows.filter(c=>[c.name,c.email,c.abn,c.phone,c.contact_name,c.accounts_email].some(x=>String(x||'').toLowerCase().includes(q)));return rows;}
+function slCustFiltered(){const q=slCustQ.trim().toLowerCase();let rows=slAllCust.filter(c=>c.active!==false);if(q)rows=rows.filter(c=>[c.name,c.email,c.abn,c.phone,c.contact_name,c.accounts_email].some(x=>String(x||'').toLowerCase().winc(q)));return rows;}
 function slCustList(){
   const el=document.getElementById('sc-list');if(!el)return;
   const st=slCustStats(),rows=slCustFiltered();
@@ -9939,7 +9941,7 @@ function slTxRows(){
   all.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:(a.kind===b.kind?String(a.ref).localeCompare(String(b.ref)):(a.kind==='invoice'?-1:1)));
   if(slCust){all=all.filter(r=>r.cust===slCust);let bal=0;all.forEach(r=>{bal=r2(bal+r.debit-r.credit);r.bal=bal;});}
   const q=slTxQ.trim().toLowerCase();
-  return all.filter(r=>(slTxType==='all'||r.kind===slTxType)&&(!slTxFrom||r.date>=slTxFrom)&&(!slTxTo||r.date<=slTxTo)&&(!q||[r.ref,r.cref,r.name,(r.debit||r.credit).toFixed(2),String(Math.round(r.debit||r.credit))].some(x=>String(x||'').toLowerCase().includes(q))));
+  return all.filter(r=>(slTxType==='all'||r.kind===slTxType)&&(!slTxFrom||r.date>=slTxFrom)&&(!slTxTo||r.date<=slTxTo)&&(!q||[r.ref,r.cref,r.name,(r.debit||r.credit).toFixed(2),String(Math.round(r.debit||r.credit))].some(x=>String(x||'').toLowerCase().winc(q))));
 }
 function slTxList(){
   const el=document.getElementById('tx-list');if(!el)return;
@@ -10032,7 +10034,7 @@ function renderInvList(){
   if(invFilter==='overdue')list=list.filter(i=>i.status==='issued'&&invOverdueDays(i)>0);
   else if(invFilter!=='all')list=list.filter(i=>i.status===invFilter);
   const q=(invSearch||'').trim().toLowerCase();
-  if(q)list=list.filter(i=>[i.code,i.bill_name,invCustName(i),i.reference,i.customer_no,String(i.total)].some(x=>String(x||'').toLowerCase().includes(q)));
+  if(q)list=list.filter(i=>[i.code,i.bill_name,invCustName(i),i.reference,i.customer_no,String(i.total)].some(x=>String(x||'').toLowerCase().winc(q)));
   const setup=!(invSettings&&invSettings.seller_name)?`<div class="banner warn">${svg(I.alert,17)}<div>Set your business details first (name, ABN, address, bank) — click <b>Invoice settings</b>.</div></div>`:'';
   el.innerHTML=setup+(list.length?`<div style="font-size:12px;color:var(--faint);margin-bottom:8px">${list.length} invoice${list.length===1?'':'s'}</div><div class="tablewrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Due</th><th>From</th><th>Customer</th><th>Status</th><th class="num">Total</th><th class="num">Balance</th></tr></thead><tbody>${list.map(i=>`<tr class="clickable" data-inv="${i.id}"><td class="mono">${esc(i.code)}</td><td style="white-space:nowrap;font-size:12.5px;color:var(--muted)">${fmtDate(i.issue_date)}</td><td style="white-space:nowrap;font-size:12.5px;color:var(--muted)">${i.status==='draft'||i.status==='void'?'—':fmtDate(invDue(i))}</td><td>${loc(i.location_id).code}</td><td>${esc(invCustName(i))}</td><td>${invPill(i.status)}${slOdTag(i)}</td><td class="num tnum">${money(i.total)}</td><td class="num tnum" style="font-weight:700">${invBal(i)>0.004?money(invBal(i)):'—'}</td></tr>`).join('')}</tbody></table></div>`:`<div class="card empty">${svg(I.cost,34)}<div>No invoices${invFilter!=='all'?' ('+invFilter+')':''}${q?' matching “'+esc(q)+'”':''}.</div></div>`);
   el.querySelectorAll('[data-inv]').forEach(r=>r.onclick=()=>openInvoice(r.dataset.inv));
@@ -10546,7 +10548,7 @@ async function renderSyncHealth(){
   const s=st.data||{};S.sqStatus=s;renderNav();renderSq();
   const queue=qu.data||[];const failedQ=queue.filter(r=>r.status==='failed');
   const q=slogFilter.q.trim().toLowerCase();
-  const logs=(lg.data||[]).filter(r=>!q||[r.message,r.fn,r.kind,r.location_id?loc(r.location_id).name:''].some(x=>String(x||'').toLowerCase().includes(q)));
+  const logs=(lg.data||[]).filter(r=>!q||[r.message,r.fn,r.kind,r.location_id?loc(r.location_id).name:''].some(x=>String(x||'').toLowerCase().winc(q)));
   const ago=ts=>{if(!ts)return 'never';const m=Math.round((Date.now()-new Date(ts))/60000);return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago';};
   const healthy=!s.failed&&!s.stuck;
   window._slogRows=logs;
@@ -10689,7 +10691,7 @@ function rcvApply(){const cnt=document.getElementById('rcf-count');const g=id=>{
   let shown=0,total=0;
   document.querySelectorAll('.por-card').forEach(c=>{total++;const k=c.dataset.poritem;
     const all=PL[k]||[];const withQ=all.filter(r=>(+r.qty||0)>0);const rows=withQ.length?withQ:all;
-    let hit=!q||String(c.dataset.porq||'').includes(q);
+    let hit=!q||String(c.dataset.porq||'').winc(q);
     if(hit&&fa!=='*')hit=rows.some(r=>(r.area||'')===fa);
     if(hit&&fi!=='*')hit=rows.some(r=>(r.aisle||'')===fi);
     if(hit&&fc!=='*')hit=String(item(RCV.items[k]||c.dataset.pitem).category||'').trim()===fc;
@@ -10777,7 +10779,7 @@ function porAddItem(o,presetId){
   const q=document.getElementById('pa-q'),sel=document.getElementById('pa-item'),info=document.getElementById('pa-info'),cost=document.getElementById('pa-cost');
   const showInfo=()=>{const it=item(sel.value);if(!it||!it.id){info.innerHTML='';return;}if(cost&&cost.value==='')cost.placeholder=(+it.unit_cost||0).toFixed(2)+' (catalogue)';
     info.innerHTML=`${ppc(it)?ppc(it)+' packets per box':'<b style="color:var(--crit)">No packets per box set</b>'}${newAt(it,o.location_id)?` · <b>new for ${esc(loc(o.location_id).name)}</b>`:''}`;};
-  const draw=()=>{const v=(q.value||'').trim().toLowerCase();const list=v?pool.filter(i=>i.name.toLowerCase().includes(v)||String(i.sku||'').toLowerCase().includes(v)||String(i.barcode||'').toLowerCase()===v).slice(0,60):pool.slice(0,60);
+  const draw=()=>{const v=(q.value||'').trim().toLowerCase();const list=v?pool.filter(i=>i.name.toLowerCase().winc(v)||String(i.sku||'').toLowerCase().winc(v)||String(i.barcode||'').toLowerCase()===v).slice(0,60):pool.slice(0,60);
     sel.innerHTML=list.map((i,ix)=>`<option value="${i.id}"${(pre&&i.id===pre.id)||(!pre&&ix===0)?' selected':''}>${esc(i.sku||'')} — ${esc(i.name)}</option>`).join('');showInfo();};
   q.oninput=draw;sel.onchange=showInfo;q.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const b=document.getElementById('pa-bx');if(b){b.focus();b.select();}}};
   draw();setTimeout(()=>(pre?document.getElementById('pa-bx'):q).focus(),50);
@@ -11353,7 +11355,7 @@ document.getElementById('hamburger').onclick=()=>toggleSidebar(true);
       sec('All screens',all.filter(n=>!rows.some(r=>r.n&&r.n.id===n.id)).map(n=>({n})));
     }else{
       sec('Screens',all.filter(n=>navMatch(n,q)).map(n=>({n})));
-      sec('Actions',ACTIONS().filter(a=>(a.label+' '+a.sub).toLowerCase().includes(q)));
+      sec('Actions',ACTIONS().filter(a=>(a.label+' '+a.sub).toLowerCase().winc(q)));
     }
     if(!rows.length)h=`<div class="cmdk-empty">Nothing matches “${esc(cin.value)}”. Try another word, or press F1 for Help.</div>`;
     clist.innerHTML=h;hi=Math.min(hi,Math.max(0,rows.length-1));paint();
