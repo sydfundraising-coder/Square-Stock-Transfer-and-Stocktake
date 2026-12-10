@@ -30,7 +30,7 @@
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
-const APP_VERSION='2026.12.10-11';
+const APP_VERSION='2026.12.10-13';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1846,7 +1846,7 @@ async function supplierPortal(key){
   let D;try{D=await call({action:'get'});}catch(e){root.innerHTML=`<div class="sp-card"><h2 style="margin:0 0 6px">Purchase order</h2><div class="banner warn">${svg(I.alert,17)}<div>${esc(e.message)}</div></div></div>`;return;}
   const L=D.lines.map(l=>({...l,boxes:l.supplier_boxes!=null?l.supplier_boxes:'',ub:(l.use_by&&l.use_by.length?l.use_by.slice():['']),note:l.note||''}));
   const H={status:D.po.supplier_status||'',shipped_on:D.po.supplier_shipped_on||'',eta:D.po.supplier_eta||'',bol:D.po.bol_number||'',container:D.po.container_number||'',invoice_no:D.po.supplier_invoice_no||'',note:D.po.supplier_note||''};
-  const ro=!!D.po.closed;const dis=ro?' disabled':'';
+  const ro=!!(D.po.closed||D.po.locked);const dis=ro?' disabled':'';
   const draw=()=>{
     const tb=L.reduce((a,l)=>a+(+l.qty_boxes||0),0),sb2=L.reduce((a,l)=>a+(l.boxes===''?0:+l.boxes||0),0);
     const nd=L.filter(l=>l.boxes!==''&&+l.boxes!==+l.qty_boxes).length;
@@ -1855,7 +1855,7 @@ async function supplierPortal(key){
           <h1 style="margin:2px 0 4px;font-size:26px">${esc(D.po.code)}</h1>
           <div style="color:var(--muted);font-size:13px">For <b>${esc(D.supplier.name)}</b> · ordered ${fmtDate(D.po.created_at)}${D.po.expected_on?` · required by <b>${fmtDate(D.po.expected_on)}</b>`:''}</div></div>
         <div style="min-width:220px"><div style="font-size:12px;color:var(--muted);font-weight:700">Deliver to</div><div style="font-weight:700">${esc(D.deliver_to.name)}</div><div style="font-size:13px;white-space:pre-line;color:var(--muted)">${esc(D.deliver_to.address||'')}</div></div></div>
-      ${ro?`<div class="banner info" style="margin-bottom:14px">${svg(I.info,17)}<div>This order is <b>${esc(D.po.status)}</b> — it can’t be changed any more.</div></div>`:`<div class="banner info" style="margin-bottom:14px">${svg(I.info,17)}<div>Please fill in the boxes you are sending and their best-before dates, then the shipping details, and press <b>Save &amp; send to ${esc(D.company.name)}</b>. You can come back to this page and update it any time before the goods arrive.</div></div>`}
+      ${ro?`<div class="banner info" style="margin-bottom:14px">${svg(I.lock||I.info,17)}<div>${D.po.closed?`This order is <b>${esc(D.po.status)}</b> — it can’t be changed any more.`:`This order was marked <b>Shipped</b>${D.po.supplier_shipped_on?' on '+fmtDate(D.po.supplier_shipped_on):''} and is now <b>locked</b>. If anything needs to change, please contact ${esc(D.company.name)}${D.company.phone?' on '+esc(D.company.phone):''}${D.company.email?' or '+esc(D.company.email):''}.`}</div></div>`:`<div class="banner info" style="margin-bottom:14px">${svg(I.info,17)}<div>Please fill in the boxes you are sending and their best-before dates, then the shipping details, and press <b>Save &amp; send to ${esc(D.company.name)}</b>. You can come back to this page and update it any time before the goods arrive.</div></div>`}
       ${D.po.notes?`<div class="sp-card"><b>Our notes</b><div style="white-space:pre-line;margin-top:4px">${esc(D.po.notes)}</div></div>`:''}
       <div class="sp-card"><h3 style="margin:0 0 10px">Shipping details</h3><div class="sp-grid">
         <div><label>Status</label><select id="sp-st"${dis}>${SP_ST.map(([k,l])=>`<option value="${k}"${H.status===k?' selected':''}>${l}</option>`).join('')}</select></div>
@@ -1888,11 +1888,16 @@ async function supplierPortal(key){
     {const sv=g('sp-save');if(sv)sv.onclick=async()=>{keepH();
       const lines=L.map(l=>({id:l.id,boxes:l.boxes===''?null:+l.boxes,use_by:l.ub.filter(Boolean),note:l.note}));
       if(H.status==='shipped'&&!H.shipped_on)return toast('Enter the shipped date',true);
-      sv.disabled=true;g('sp-msg').textContent='Saving…';
-      try{const r=await call({action:'save',header:H,lines});
-        if(r.unchanged){g('sp-msg').textContent='Nothing changed since your last save.';}
-        else{D.po=r.po;g('sp-msg').innerHTML=`<b style="color:var(--good)">Saved ✓</b> — ${esc(D.company.name)} has been told${r.discrepancies?` (${r.discrepancies} line${r.discrepancies===1?'':'s'} differ from the order)`:''}.`;toast('Saved — thank you');}
-      }catch(e){g('sp-msg').textContent='';toast(e.message,true);}finally{sv.disabled=false;}};}
+      const doSave=async()=>{sv.disabled=true;g('sp-msg').textContent='Saving…';
+        try{const r=await call({action:'save',header:H,lines});
+          if(r.unchanged){g('sp-msg').textContent='Nothing changed since your last save.';}
+          else{D.po=r.po;if(D.po.locked){draw();toast('Saved — the order is now marked Shipped and locked. Thank you');return;}g('sp-msg').innerHTML=`<b style="color:var(--good)">Saved ✓</b> — ${esc(D.company.name)} has been told${r.discrepancies?` (${r.discrepancies} line${r.discrepancies===1?'':'s'} differ from the order)`:''}.`;toast('Saved — thank you');}
+        }catch(e){g('sp-msg').textContent='';toast(e.message,true);}finally{const b=g('sp-save');if(b)b.disabled=false;}};
+      if(H.status==='shipped'){const nd=L.filter(l=>l.boxes!==''&&+l.boxes!==+l.qty_boxes).length,blank=L.filter(l=>l.boxes==='').length;
+        return stackConfirm('Mark this order as Shipped?',D.po.code,`<div class="banner warn" style="margin-bottom:10px">${svg(I.alert,17)}<div><b>Once you save Shipped, this order is locked</b> — you won’t be able to change quantities, best-before dates or shipping details on this page again.</div></div>
+          <div style="font-size:14px">Please check before you continue:</div><ul style="margin:6px 0 0 18px;font-size:14px;line-height:1.6"><li>Boxes sending: <b>${Math.round(L.reduce((a,l)=>a+(l.boxes===''?+l.qty_boxes||0:+l.boxes||0),0)*100)/100}</b>${nd?` — <b style="color:#c2410c">${nd} line${nd===1?'':'s'} differ from the order</b>`:''}${blank?` (${blank} line${blank===1?'':'s'} left blank — taken as the ordered quantity)`:''}</li><li>Shipped ${esc(fmtDate(H.shipped_on))}${H.eta?' · arriving '+esc(fmtDate(H.eta)):''}</li><li>BOL ${esc(H.bol||'—')} · container ${esc(H.container||'—')}</li></ul>`,
+          {okLabel:'Yes — save as Shipped and lock',cancelLabel:'Go back',danger:true,onOk:()=>{doSave();}});}
+      doSave();};}
   };
   draw();
 }
@@ -5506,7 +5511,8 @@ function poSupplierPanel(o){if(!('supplier_token' in o))return '';const L=(o.lin
   return `<div class="card pad" style="margin-bottom:12px;${poSupNew(o)?'border:2px solid var(--accent)':''}">
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${svg(I.supplier||I.truck,16)} Supplier’s confirmation</b>${spPill(o.supplier_status)}${poSupNew(o)?'<span class="pill p-req">New update</span>':''}<div class="spacer"></div>
       <span style="font-size:12px;color:var(--muted)">${o.supplier_updated_at?'Updated '+fmtDT(o.supplier_updated_at):o.supplier_viewed_at?'Opened by supplier '+fmtDT(o.supplier_viewed_at):'Supplier hasn’t opened it yet'}</span>
-      <button class="btn sm" data-osuplink="${o.id}" title="Copy the supplier’s private link">${svg(I.receipt,13)} Copy supplier link</button>${natX('po.approve')?`<button class="btn sm" data-osupnew="${o.id}" title="Make a new link — the old one stops working">New link</button>`:''}</div>
+      <button class="btn sm" data-osuplink="${o.id}" title="Copy the supplier’s private link">${svg(I.receipt,13)} Copy supplier link</button>${natX('po.approve')?`<button class="btn sm" data-osupnew="${o.id}" title="Make a new link — the old one stops working">New link</button>`:''}${natX('po.approve')&&o.supplier_status==='shipped'&&['placed','shipped'].includes(o.status)?`<button class="btn sm" data-osupunlock="${o.id}" title="Let the supplier change the order again">Unlock for supplier</button>`:''}</div>
+    ${o.supplier_status==='shipped'&&['placed','shipped'].includes(o.status)?`<div class="hint" style="margin-top:4px">${svg(I.lock||I.info,12)} Locked for the supplier — they marked it Shipped.</div>`:''}
     ${any?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px;font-size:13px">
       ${[['Shipped',fmtDate(o.supplier_shipped_on)],['Estimated arrival',fmtDate(o.supplier_eta)],['BOL number',o.bol_number||'—'],['Container',o.container_number||'—'],['Supplier invoice',o.supplier_invoice_no||'—']].map(([k,v])=>`<div><div style="font-size:11px;color:var(--muted)">${k}</div><b>${esc(v||'—')}</b></div>`).join('')}</div>
       ${o.supplier_note?`<div style="margin-top:8px;font-size:13px;white-space:pre-line"><span style="color:var(--muted)">Supplier note:</span> ${esc(o.supplier_note)}</div>`:''}
@@ -5519,6 +5525,7 @@ function poSupplierPanel(o){if(!('supplier_token' in o))return '';const L=(o.lin
 async function poSupplierWire(o){
   document.querySelectorAll(`[data-osuplink="${o.id}"]`).forEach(b=>b.onclick=async()=>{const u=poSupLink(o);try{await navigator.clipboard.writeText(u);toast('Supplier link copied');}catch(e){prompt('Copy the supplier link:',u);}});
   document.querySelectorAll(`[data-osupnew="${o.id}"]`).forEach(b=>b.onclick=()=>stackConfirm('New supplier link',o.code,'<div>The current link will stop working. Send the new link to the supplier (Email again, or copy it).</div>',{okLabel:'Make new link',danger:true,onOk:()=>{(async()=>{const{data,error}=await sb.rpc('po_new_supplier_link',{p_id:o.id});if(error)return toast(error.message,true);o.supplier_token=data;toast('New link made');openOrder(o.id);})();}}));
+  document.querySelectorAll(`[data-osupunlock="${o.id}"]`).forEach(b=>b.onclick=()=>stackConfirm('Unlock for the supplier',o.code,'<div>The supplier will be able to change quantities, best-before dates and shipping details again. Their status goes back to <b>Confirmed</b> until they mark it Shipped again.</div>',{okLabel:'Unlock',onOk:()=>{(async()=>{const{error}=await sb.rpc('po_supplier_unlock',{p_id:o.id});if(error)return toast(/po_supplier_unlock|schema cache/i.test(error.message||'')?'Run 130_po_supplier_unlock.sql in Supabase first':error.message,true);o.supplier_status='confirmed';toast('Unlocked for the supplier');openOrder(o.id);})();}}));
   if(poSupNew(o)){try{await sb.rpc('po_mark_seen',{p_id:o.id});o.supplier_seen_at=new Date().toISOString();renderNav();}catch(e){}}
   const lg=document.getElementById('po-suplog');if(lg){try{const{data}=await sb.from('po_supplier_log').select('*').eq('po_id',o.id).order('at',{ascending:false}).limit(30);
     lg.innerHTML=(data||[]).length?data.map(r=>`<div style="padding:3px 0;border-bottom:1px solid var(--border)"><b>${fmtDT(r.at)}</b> — ${esc(r.summary)}</div>`).join(''):'No supplier activity yet.';}catch(e){lg.textContent='';}}
@@ -5712,7 +5719,7 @@ function newOrder(o){
   const lo=S.locations.filter(l=>(poLocs().some(p=>p.id===l.id)&&(!scoped()||mine(l.id)))||(o&&o.location_id===l.id)).map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('');
   if(!lo){toast('Purchase orders can only be raised for the Central Warehouse or Perth. Request stock with a transfer instead.',true);return;}
   const sup=S.suppliers[0];const eta=o?(o.expected_on||today()):new Date(Date.now()+((sup&&sup.lead_days)||30)*864e5).toISOString().slice(0,10);
-  const body=`<section class="sec"><div class="sec-h"><h3>Order details</h3></div><div class="grid2"><div class="field"><label>Supplier</label><select id="po-sup">${so}</select></div><div class="field"><label>Deliver to</label><select id="po-loc">${lo}</select></div></div>
+  const body=`${o&&o.emailed_at?`<div class="banner warn" style="margin-bottom:10px">${svg(I.inbox,17)}<div><b>This order has already been sent to the supplier</b>${o.emailed_to?' ('+esc(o.emailed_to)+')':''}. When you save your changes${natX('po.approve')?'':' and they are approved'}, the supplier is emailed an <b>AMENDED purchase order</b> listing what changed (copy to admin@shayona.com.au).</div></div>`:''}<section class="sec"><div class="sec-h"><h3>Order details</h3></div><div class="grid2"><div class="field"><label>Supplier</label><select id="po-sup">${so}</select></div><div class="field"><label>Deliver to</label><select id="po-loc">${lo}</select></div></div>
     <div class="field"><label>Expected arrival (ETA)</label><input type="date" id="po-eta" value="${eta}"><div class="hint">${o?'Adjust as needed.':'Pre-filled from supplier lead time — adjust as needed.'}</div></div>
     </section>
     <section class="sec tray field"><div class="sec-h"><h3>Items to order</h3><span class="tray-count" id="ped-count"></span><span class="sec-hint">Quantities in whole boxes</span>
@@ -5743,7 +5750,7 @@ async function submitOrder(editId){
   const noPack=lines.filter(l=>!hasPpc(item(l.item)));
   if(noPack.length)return toast('Set a pack size (packets per carton) for: '+noPack.slice(0,3).map(l=>item(l.item).name).join(', ')+(noPack.length>3?'…':'')+' — orders are placed in boxes.',true);
   const payloadLines=lines.map(l=>({item:l.item,qty:l.qty,cost:l.cost}));
-  if(editId)await callRpc('edit_order',{p_id:editId,p_supplier:sup,p_loc:lc,p_eta:eta,p_notes:notes,p_lines:payloadLines},'Order updated');
+  if(editId){const wasSent=!!((S.orders.find(x=>x.id===editId)||{}).emailed_at);await callRpc('edit_order',{p_id:editId,p_supplier:sup,p_loc:lc,p_eta:eta,p_notes:notes,p_lines:payloadLines},wasSent?(natX('po.approve')?'Order updated — the supplier is being emailed the changes':'Order updated — the supplier is emailed the changes once it is approved'):'Order updated');}
   else await callRpc('create_order',{p_supplier:sup,p_loc:lc,p_eta:eta,p_notes:notes,p_lines:payloadLines},'Order placed');
 }
 function doDeleteOrder(id){
