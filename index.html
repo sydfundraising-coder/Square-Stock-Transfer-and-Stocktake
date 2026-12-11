@@ -30,7 +30,7 @@
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
-const APP_VERSION='2026.12.11-3';
+const APP_VERSION='2026.12.11-4';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -5471,6 +5471,7 @@ function vOrders(v){
     ${oTabsHtml()}<div class="toolbar" style="margin-top:14px"><div class="search">${svg(I.search,16)}<input id="q" placeholder="Search order, supplier…" value="${esc(oSearch)}"></div><div class="spacer"></div>${can('order.create')&&canPO()?`<button class="btn" id="po-tpl">${svg(I.receipt,16)} Download template</button><button class="btn" id="po-upl">${svg(I.box,16)} Upload filled</button><input type="file" id="po-uplf" accept=".csv,text/csv,.xlsx,.xls" hidden>`:''}${can('order.create')&&canPO()?`<button class="btn primary" data-act="new-order">${svg(I.plus,16)} New purchase order</button>`:''}</div><div id="list"></div>`;
   document.getElementById('q').oninput=e=>{oSearch=e.target.value;oList();};oList();
   v.querySelectorAll('[data-otab]').forEach(b=>b.onclick=()=>{oTab=b.dataset.otab;vOrders(v);});
+  if(window._poAutoTick===undefined){window._poAutoTick=false;sb.from('po_settings').select('auto_send').eq('id',1).maybeSingle().then(({data})=>{if(data)window._poAutoTick=!!data.auto_send;});}
   if(natX('po.approve')){const tb=v.querySelector('.toolbar .spacer');if(tb&&!document.getElementById('po-supset'))tb.insertAdjacentHTML('afterend',`<button class="btn" id="po-supset" title="Automatic emails to suppliers and who is told about supplier updates">${svg(I.inbox,16)} Supplier emails</button>`);
     const ps=document.getElementById('po-supset');if(ps)ps.onclick=poSupplierSettings;
     if(!vOrders._url){vOrders._url=1;try{sb.rpc('set_po_app_url',{p_url:location.origin+location.pathname.replace(/index\.html$/,'').replace(/\/+$/,'')});}catch(e){}}}
@@ -5542,11 +5543,11 @@ async function poSupplierWire(o){
 }
 /* settings: auto-send + who is told */
 async function poSupplierSettings(){const{data}=await sb.from('po_settings').select('*').eq('id',1).maybeSingle();if(!data)return toast('Run 128_po_supplier_portal.sql in Supabase first',true);
-  stackConfirm('Supplier emails','Purchase orders',`<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:12px"><input type="checkbox" id="pss-auto"${data.auto_send?' checked':''} style="margin-top:3px"><span><b>Email each order to the supplier as soon as it is approved</b><br><span class="hint">Orders placed by a National / Super Admin are approved straight away. The email has the supplier’s private link.</span></span></label>
+  stackConfirm('Supplier emails','Purchase orders',`<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:12px"><input type="checkbox" id="pss-auto"${data.auto_send?' checked':''} style="margin-top:3px"><span><b>Tick “Email this order to the supplier” by default</b> on new orders<br><span class="hint">Each new order has its own tick box — ticked orders are emailed once approved (straight away for National / Super Admin). Unticked orders are only sent when someone clicks <b>Email</b>.</span></span></label>
     <div class="field"><label>PO notification emails</label><input id="pss-em" value="${esc(data.notify_emails||'')}" placeholder="admin@shayona.com.au, you@example.com"><div class="hint">Copied on every order sent to a supplier, and emailed whenever a supplier updates an order (status, shipping, quantities, best-before). <b>admin@shayona.com.au</b> is always included, as are the person who raised the order and the Super Admin.</div></div>`,
     {okLabel:'Save',onOk:()=>{const auto=document.getElementById('pss-auto').checked,em=(document.getElementById('pss-em').value||'').trim();
       const bad=em.split(/[,;\s]+/).filter(Boolean).filter(x=>!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));if(bad.length){toast('Check: '+bad.join(', '),true);return false;}
-      (async()=>{const{error}=await sb.rpc('save_po_settings',{p_auto:auto,p_emails:em});if(error)return toast(error.message,true);toast('Saved');})();}});}
+      (async()=>{const{error}=await sb.rpc('save_po_settings',{p_auto:auto,p_emails:em});if(error)return toast(error.message,true);window._poAutoTick=auto;toast('Saved');})();}});}
 function openOrder(id){
   if((!S.batches||!S.bins2)&&!window._ooLoaded){window._ooLoaded=true;Promise.all([S.batches?null:loadBatches(),S.bins2?null:loadBins()]).then(()=>openOrder(id)).catch(()=>{});return;}
   const o=S.orders.find(x=>x.id===id);if(!o)return;
@@ -5736,7 +5737,8 @@ function newOrder(o){
       <div class="sec-tools"><button type="button" class="btn sm" id="dlO">${svg(I.receipt,14)} Download template</button><button type="button" class="btn sm" id="upO">${svg(I.box,14)} Upload filled</button><input type="file" id="upOF" accept=".csv,text/csv,.xlsx,.xls" hidden></div></div>
       <div class="hint" style="margin:0 0 8px">Every item is listed with its stock on hand, what’s already coming in and 6-month usage. Type the boxes to order — <b>only items with a quantity go on the order</b>.</div>
       <div id="ped"></div><div class="po-total" style="display:flex;justify-content:flex-end;gap:14px;align-items:center;margin-top:8px"><div class="lbl">Order total (ex GST)</div><div class="val" id="po-total-val" style="font-weight:800;font-size:16px">$0.00</div></div></section>
-    <section class="sec"><div class="field"><label>Notes</label><textarea id="po-notes" rows="2"></textarea></div></section><div class="banner info" id="psum">${svg(I.cost,17)}<div>Add items.</div></div><div id="po-catsum"></div>`;
+    <section class="sec"><div class="field"><label>Notes</label><textarea id="po-notes" rows="2"></textarea></div>
+      ${o?'':`<label style="display:flex;gap:9px;align-items:flex-start;margin-top:4px;cursor:pointer"><input type="checkbox" id="po-sendsup"${window._poAutoTick?' checked':''} style="margin-top:3px"><span><b>Email this order to the supplier</b> <span class="hint">with their link to confirm quantities, best-before dates and shipping (copy to admin@shayona.com.au)${natX('po.approve')?' — sent as soon as you place it':' — sent once a National / Super Admin approves it'}. Leave unticked to send it later with the <b>Email</b> button.</span></span></label>`}</section><div class="banner info" id="psum">${svg(I.cost,17)}<div>Add items.</div></div><div id="po-catsum"></div>`;
   modal(o?'Edit purchase order '+o.code:'New purchase order',o?'Change this order (only possible before it ships)':'Place an order and set its ETA',body,`<button class="btn" data-close>Cancel</button><button class="btn primary" id="go">${svg(I.check,16)} ${o?'Save changes':'Place order'}</button>`,'full form');
   if(!poRaiser())restrictLocSelect('po-loc');   // “Raise purchase orders” access: every ordering site stays in the list
   {const pls=document.getElementById('po-loc');if(pls)pls.addEventListener('change',()=>pEd());}
@@ -5761,7 +5763,9 @@ async function submitOrder(editId){
   if(noPack.length)return toast('Set a pack size (packets per carton) for: '+noPack.slice(0,3).map(l=>item(l.item).name).join(', ')+(noPack.length>3?'…':'')+' — orders are placed in boxes.',true);
   const payloadLines=lines.map(l=>({item:l.item,qty:l.qty,cost:l.cost}));
   if(editId){const wasSent=!!((S.orders.find(x=>x.id===editId)||{}).emailed_at);await callRpc('edit_order',{p_id:editId,p_supplier:sup,p_loc:lc,p_eta:eta,p_notes:notes,p_lines:payloadLines},wasSent?(natX('po.approve')?'Order updated — the supplier is being emailed the changes':'Order updated — the supplier is emailed the changes once it is approved'):'Order updated');}
-  else await callRpc('create_order',{p_supplier:sup,p_loc:lc,p_eta:eta,p_notes:notes,p_lines:payloadLines},'Order placed');
+  else{const sendSup=!!(document.getElementById('po-sendsup')||{}).checked;
+    const newId=await callRpc('create_order',{p_supplier:sup,p_loc:lc,p_eta:eta,p_notes:notes,p_lines:payloadLines},sendSup?(natX('po.approve')?'Order placed — emailing it to the supplier':'Order placed — it goes to the supplier once approved'):'Order placed — not emailed to the supplier (use Email on the order when ready)');
+    if(newId&&sendSup){const{error}=await sb.rpc('po_set_send_to_supplier',{p_id:newId,p_send:true});if(error)toast(/po_set_send_to_supplier|schema cache/i.test(error.message||'')?'Run 134_po_send_to_supplier_option.sql in Supabase first':error.message,true);}}
 }
 function doDeleteOrder(id){
   const o=S.orders.find(x=>x.id===id);if(!o)return;
