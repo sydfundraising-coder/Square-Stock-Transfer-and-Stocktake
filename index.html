@@ -30,7 +30,7 @@
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
-const APP_VERSION='2026.12.11-6';
+const APP_VERSION='2026.12.11-7';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -2369,7 +2369,7 @@ function piData(){const from=piRange().toISOString();const dests=poLocs().map(l=
   const onOrder={};POs.filter(o=>(o.status==='placed'||o.status==='shipped')&&hubIds.includes(o.location_id)).forEach(o=>(o.lines||[]).forEach(l=>{onOrder[l.item_id]=(onOrder[l.item_id]||0)+(+l.qty||0);}));
   const allLocs=visLocs();const natUse=id=>allLocs.reduce((a,l)=>a+monthlyAvg(l,id),0);
   const SAFE=21,TARGET=60;const buy=[],over=[];
-  (S.items||[]).filter(it=>it.active!==false&&!nonStock(it)&&catOk(it)&&lastSup[it.id]&&(!PI.sup||lastSup[it.id].sup===PI.sup)).forEach(it=>{
+  (S.items||[]).filter(it=>it.active!==false&&!nonStock(it)&&!poExclCat(it)&&catOk(it)&&lastSup[it.id]&&(!PI.sup||lastSup[it.id].sup===PI.sup)).forEach(it=>{
     const use=natUse(it.id);const oh=hubIds.reduce((a,h)=>a+Math.max(0,onHand(h,it.id)),0);const oo=onOrder[it.id]||0;const daily=use/30;
     const sp=supplier(lastSup[it.id].sup);const lead=+sp.lead_days||30;
     const cover=daily>0?(oh+oo)/daily:null;
@@ -5768,7 +5768,7 @@ async function stockCtx(locId,force){if(!locId)return {};const c=CTX[locId];if(c
   CTX[locId]={at:Date.now(),map:m};return m;}
 const ctxBx=(pk,it)=>{const n=ppc(it);return n?Math.round(pk/n*10)/10:Math.round(pk);};
 /* ---- purchase order template: SOH, incoming and 6-month usage at the delivery centre ---- */
-async function poTemplateDl(plv){const items=(S.allItems||S.items).filter(i=>!i.hidden&&i.active!==false&&!tfCatExcl(i.category)).sort((a,b)=>(newAt(a,plv)-newAt(b,plv))||String(a.category||'').localeCompare(String(b.category||''))||String(a.name||'').localeCompare(String(b.name||'')));
+async function poTemplateDl(plv){const items=(S.allItems||S.items).filter(i=>!i.hidden&&i.active!==false&&!tfCatExcl(i.category)&&!poExclCat(i)).sort((a,b)=>(newAt(a,plv)-newAt(b,plv))||String(a.category||'').localeCompare(String(b.category||''))||String(a.name||'').localeCompare(String(b.name||'')));
   toast('Preparing template…');const cx=await stockCtx(plv);const cur={};(poLines||[]).forEach(l=>{if(l.item)cur[l.item]=l;});
   const hub=plv&&isHub(plv);
   downloadTemplate('purchase-order-template'+(plv?'-'+(loc(plv).code||''):'')+'.csv',['Product Code','Item Name','Category','Packets per box','SOH (boxes)','Incoming (boxes)',hub?'6-month usage all centres (boxes)':'6-month usage (boxes)','Avg per month (boxes)','Quantity (boxes)','Unit Cost (per packet)','Note'],
@@ -5776,7 +5776,10 @@ async function poTemplateDl(plv){const items=(S.allItems||S.items).filter(i=>!i.
   toast('Template downloaded with all '+items.length+' products — SOH, incoming and usage included. Fill in Quantity (boxes) and upload it.');}
 /* ---- purchase order: the FULL item list with SOH / incoming / usage; only lines with a quantity go on the order ---- */
 let poF={q:'',cat:'',show:'all',lim:150},POCOST={};
-function poRowsData(pl){return orderableItems().filter(i=>!nonStock(i)||poLines.some(l=>l.item===i.id)).sort((a,b)=>String(a.category||'').localeCompare(String(b.category||''))||String(a.name).localeCompare(String(b.name)));}
+/* categories never bought on a purchase order (they stay in the catalogue, transfers and stock takes) */
+const PO_EXCL_CATS=['meal','meals','miscellaneous','dessert & drinks','desserts & drinks','dessert and drinks','locally made snacks','bookshop','sunday special','sunday specials'];
+const poExclCat=it=>PO_EXCL_CATS.includes(String((it&&it.category)||'').trim().toLowerCase().replace(/\s+/g,' '));
+function poRowsData(pl){return orderableItems().filter(i=>(!nonStock(i)&&!poExclCat(i))||poLines.some(l=>l.item===i.id)).sort((a,b)=>String(a.category||'').localeCompare(String(b.category||''))||String(a.name).localeCompare(String(b.name)));}
 async function pEd(){
   const ed=document.getElementById('ped');if(!ed)return;
   const pl=(document.getElementById('po-loc')||{}).value;poLines=(poLines||[]).filter(l=>l.item);
