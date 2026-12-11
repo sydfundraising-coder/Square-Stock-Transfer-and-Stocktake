@@ -30,7 +30,7 @@
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
-const APP_VERSION='2026.12.10-13';
+const APP_VERSION='2026.12.11-2';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1316,6 +1316,7 @@ const ACCESS_LIST=[
   {k:'all_centres',g:'Centres',l:'All centres',d:'See and work on every centre, not just their own'},
   {k:'transfer.dispatch',g:'Stock movement',l:'Pick, dispatch & cancel transfers',d:'Complete picking, dispatch and cancel transfers for their centre(s)'},
   {k:'warehouse.manage',g:'Stock movement',l:'Warehouse allocation',d:'Central Warehouse allocation planning and settings'},
+  {k:'po.create',g:'Stock movement',l:'Raise purchase orders',d:'See, raise and edit purchase orders for the Central Warehouse / Perth even if they don’t work there (a National / Super Admin still approves them)'},
   {k:'po.approve',g:'Stock movement',l:'Approve & send purchase orders',d:'Approve purchase orders and email them to suppliers'},
   {k:'reverse',g:'Stock movement',l:'Reverse & delete records',d:'Reverse completed transfers, receipts, orders and write-offs; delete cancelled transfers / orders'},
   {k:'catalog.edit',g:'Inventory',l:'Edit catalogue',d:'Packets per box, costs import, hide items, non-stock categories, catalogue clean-up'},
@@ -1361,7 +1362,9 @@ function orderableItems(){return (S.allItems||S.items).filter(i=>!i.hidden&&i.ac
 /* ===== "WHY CAN'T I FIND THIS ITEM?" — explains why an item is missing from transfer / order lists,
    and whether it is switched on (on sale) in Square at each centre ===== */
 function itemWhy(it,from,to){const R=[];
-  if(it.active===false||it.hidden)R.push({ok:false,t:'Archived / hidden in the catalogue — it can’t be used anywhere'});
+  if(it.active===false)R.push({ok:false,t:'<b>Archived or deleted in Square</b> — restore it in Square, then run Square Sync → <b>Pull from Square (full)</b>'});
+  if(it.hidden)R.push({ok:false,t:`<b>Hidden by Catalogue clean-up</b>${it.hidden_reason?' ('+esc(it.hidden_reason)+')':''} — hidden items don’t show anywhere in the portal`,fix:'unhide'});
+  if(!it.hidden&&it.active!==false&&scoped()&&!itemInMyRange(it))R.push({ok:false,t:'<b>Not on sale at your centre in Square</b> — the catalogue only lists items your centre sells. A National / Super Admin can switch it on (Catalogue → Clean up catalogue → Centre range).'});
   if(nonStock(it))R.push({ok:false,t:`Category “${esc(it.category||'')}” is a non-stock category (sales only) — not transferred or counted`});
   if(!hasPpc(it))R.push({ok:false,t:'<b>No packets per box set</b> — items need a pack size before they can be transferred, ordered or invoiced',fix:'ppc'});
   else R.push({ok:true,t:`Packets per box: <b>${ppc(it)}</b>`});
@@ -1378,7 +1381,12 @@ function openItemCheck(q0,from,to,after){
     res.innerHTML=hits.length?hits.map(it=>{const R=itemWhy(it,from,to);const blocked=R.some(r=>!r.ok&&!/on hand/.test(r.t));
       return `<div style="border:1px solid var(--border);border-left:4px solid ${blocked?'var(--crit)':'var(--good)'};border-radius:10px;padding:9px 11px;margin-bottom:8px">
         <div style="display:flex;gap:8px;align-items:center"><span class="icode">${esc(it.sku||'')}</span><b style="flex:1">${esc(it.name)}</b><span style="font-size:12px;font-weight:700;color:${blocked?'var(--crit)':'var(--good)'}">${blocked?'Not in the list':'Can be used'}</span></div>
-        <ul style="margin:6px 0 0 18px;padding:0;font-size:13px;line-height:1.55">${R.map(r=>`<li style="color:${r.ok?(r.warn?'var(--warn)':'var(--ink)'):'var(--crit)'}">${r.ok?(r.warn?'⚠️':'✓'):'✗'} ${r.t}${r.fix==='ppc'&&natX('catalog.edit')?` <span style="white-space:nowrap"><input type="number" min="1" step="1" data-icppc="${it.id}" placeholder="e.g. 24" style="width:80px;margin-left:6px"> <button class="btn sm primary" data-icsave="${it.id}">Save</button></span>`:(r.fix==='ppc'?' — ask a National or Super Admin to set it':'')}</li>`).join('')}</ul></div>`;}).join(''):'<div class="hint">No item with that name or code in the catalogue. If it is new in Square, run a Square sync first.</div>';
+        <ul style="margin:6px 0 0 18px;padding:0;font-size:13px;line-height:1.55">${R.map(r=>`<li style="color:${r.ok?(r.warn?'var(--warn)':'var(--ink)'):'var(--crit)'}">${r.ok?(r.warn?'⚠️':'✓'):'✗'} ${r.t}${r.fix==='ppc'&&natX('catalog.edit')?` <span style="white-space:nowrap"><input type="number" min="1" step="1" data-icppc="${it.id}" placeholder="e.g. 24" style="width:80px;margin-left:6px"> <button class="btn sm primary" data-icsave="${it.id}">Save</button></span>`:(r.fix==='ppc'?' — ask a National or Super Admin to set it':'')}${r.fix==='unhide'?(natX('catalog.edit')?` <button class="btn sm primary" data-icunhide="${it.id}">Show it again</button>`:' — ask a National or Super Admin to show it again'):''}</li>`).join('')}</ul></div>`;}).join(''):`<div id="ic-db" class="hint">Not in the portal’s list — checking the database…</div>`;
+    if(!hits.length){const qq=v.replace(/[%,()]/g,' ').trim();sb.from('items').select('id,name,sku,active,hidden').or(`name.ilike.%${qq}%,sku.ilike.%${qq}%,barcode.ilike.%${qq}%`).limit(10).then(({data})=>{const el=document.getElementById('ic-db');if(!el)return;
+      el.innerHTML=(data||[]).length?`Found in the database but not loaded on this device: ${data.map(x=>`<b>${esc(x.sku||'')} ${esc(x.name)}</b>`).join(', ')}. Refresh the page (Ctrl+Shift+R).`
+        :`<b>This item is not in the portal at all.</b> The portal only gets items from Square’s catalogue. Run Square Sync → <b>Pull from Square (full)</b> (a stock-only sync doesn’t bring in new items). If it still doesn’t appear, check in Square that the item has this name / SKU and isn’t archived.${natX('sync.run')?` <button class="btn sm primary" data-act="sync">Pull from Square now</button>`:''}`;});}
+    res.querySelectorAll('[data-icunhide]').forEach(b=>b.onclick=async()=>{b.disabled=true;const{error}=await sb.rpc('set_items_hidden',{p_ids:[b.dataset.icunhide],p_hidden:false,p_reason:null});if(error){b.disabled=false;return toast(error.message,true);}
+      (S.allItems||[]).forEach(x=>{if(x.id===b.dataset.icunhide){x.hidden=false;x.hidden_reason=null;}});S.items=(S.allItems||S.items).filter(itemInMyRange);toast('It shows in the portal again');draw();if(after)after();});
     res.querySelectorAll('[data-icsave]').forEach(b=>b.onclick=async()=>{const id=b.dataset.icsave;const n=parseInt((res.querySelector(`[data-icppc="${id}"]`)||{}).value,10);if(!(n>0))return toast('Enter packets per box (a whole number)',true);
       b.disabled=true;const{error}=await sb.rpc('update_items_cost_carton',{p_rows:[{item:id,ppc:n}]});b.disabled=false;if(error)return toast(error.message,true);
       [S.items,S.allItems].forEach(a=>(a||[]).forEach(x=>{if(x.id===id)x.pack_per_carton=n;}));toast('Saved — the item now appears in the lists');draw();if(after)after();});};
@@ -2007,7 +2015,9 @@ const NAV=[
 const MOBILE=['dashboard','transfers','orders','stocktake'];
 let route='dashboard';
 const poLocs=()=>S.locations.filter(l=>l.active!==false&&(l.po_enabled===true||(l.po_enabled==null&&(l.is_hub||/perth/i.test(l.name||'')))));
-const canPO=()=>!scoped()||poLocs().some(l=>mine(l.id));
+const poRaiser=()=>!HELPER&&hasX('po.create');                                   // extra access (migration 133)
+const poMine=locId=>!scoped()||mine(locId)||(poRaiser()&&poLocs().some(p=>p.id===locId));
+const canPO=()=>!scoped()||poLocs().some(l=>mine(l.id))||poRaiser();
 /* ROLE-BASED MENU (UAT): a Centre Admin sees the screens for running a centre; warehouse, admin and
    audit screens only if they work at the Central Warehouse or were given that access */
 const atHub=()=>S.locations.some(l=>l.is_hub&&mine(l.id));
@@ -5455,7 +5465,7 @@ function oTabsHtml(){const vis=S.orders.filter(o=>!scoped()||mine(o.location_id)
   const b=(k,l)=>`<button class="rep-tab ${oTab===k?'active':''}" data-otab="${k}">${l} <span class="badge-count" style="margin-left:4px">${n(k)}</span></button>`;
   return `<div class="rep-tabs no-print" style="margin:18px 0 0">${b('open','Open')}${b('completed','Completed')}${b('cancelled','Cancelled')}</div>`;}
 function vOrders(v){
-  const inc=S.orders.filter(o=>(!scoped()||mine(o.location_id))&&(o.status==='placed'||o.status==='shipped')).sort((a,b)=>new Date(a.expected_on)-new Date(b.expected_on));
+  const inc=S.orders.filter(o=>poMine(o.location_id)&&(o.status==='placed'||o.status==='shipped')).sort((a,b)=>new Date(a.expected_on)-new Date(b.expected_on));
   v.innerHTML=`<div class="banner info">${svg(I.order,17)}<div>Purchase orders and their expected arrival.</div></div>
     ${inc.length?`<div class="section-head"><h2>Incoming — ${inc.length}</h2></div><div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr))">${inc.map(o=>{const n=daysUntil(o.expected_on);return `<div class="tile ${n!==null&&n<0?'crit':'transit'}" style="cursor:pointer" data-order="${o.id}"><div class="lbl">${svg(I.truck,14)} ${o.code} · ${loc(o.location_id).code}</div><div class="val tnum" style="font-size:20px">${etaText(o.expected_on)}</div><div class="meta">${oPill(o.status,o)} · ${money0(oValue(o))}</div></div>`;}).join('')}</div>`:''}
     ${oTabsHtml()}<div class="toolbar" style="margin-top:14px"><div class="search">${svg(I.search,16)}<input id="q" placeholder="Search order, supplier…" value="${esc(oSearch)}"></div><div class="spacer"></div>${can('order.create')&&canPO()?`<button class="btn" id="po-tpl">${svg(I.receipt,16)} Download template</button><button class="btn" id="po-upl">${svg(I.box,16)} Upload filled</button><input type="file" id="po-uplf" accept=".csv,text/csv,.xlsx,.xls" hidden>`:''}${can('order.create')&&canPO()?`<button class="btn primary" data-act="new-order">${svg(I.plus,16)} New purchase order</button>`:''}</div><div id="list"></div>`;
@@ -5468,7 +5478,7 @@ function vOrders(v){
   {const a=document.getElementById('po-tpl'),b=document.getElementById('po-upl'),c=document.getElementById('po-uplf');if(a)a.onclick=poTemplateMain;if(b&&c){b.onclick=()=>c.click();c.onchange=e=>{const f=e.target.files[0];e.target.value='';poUploadMain(f);};}}
 }
 function oList(){
-  const q=oSearch.toLowerCase();let list=S.orders.filter(o=>(!scoped()||mine(o.location_id))&&oTabOf(o)===oTab);
+  const q=oSearch.toLowerCase();let list=S.orders.filter(o=>poMine(o.location_id)&&oTabOf(o)===oTab);
   if(oTab!=='open'){const ts=o=>String(o.received_at||o.cancelled_at||o.updated_at||o.created_at||'');list=list.slice().sort((a,b)=>ts(b).localeCompare(ts(a)));}
   if(q)list=list.filter(o=>o.code.toLowerCase().winc(q)||supplier(o.supplier_id).name.toLowerCase().winc(q));
   document.getElementById('list').innerHTML=list.length?`<div class="tablewrap"><table><thead><tr><th>Order</th><th>Supplier</th><th>Into</th><th>Status</th><th>ETA</th><th class="num">Value</th></tr></thead><tbody>${list.map(o=>`<tr class="clickable" data-order="${o.id}"><td><span class="mono">${o.code}</span></td><td>${esc(supplier(o.supplier_id).name)}</td><td>${loc(o.location_id).code}</td><td>${oPill(o.status,o)}${poSupNew(o)?' <span class="pill p-req" title="Open the order to see what the supplier changed">Supplier updated</span>':''}${o.supplier_status&&!['received','cancelled'].includes(o.status)?`<div style="font-size:11px;margin-top:2px">${spPill(o.supplier_status)}${(o.lines||[]).some(l=>l.supplier_qty!=null&&+l.supplier_qty!==poOrdQ(l))?' <span style="color:var(--crit);font-weight:700">· discrepancy</span>':''}</div>`:''}</td><td style="font-size:12.5px;color:${daysUntil(o.expected_on)<0&&o.status!=='received'?'var(--crit)':'var(--muted)'}">${o.status==='received'?'—':fmtDate(o.expected_on)}</td><td class="num tnum">${money(oValue(o))}</td></tr>`).join('')}</tbody></table></div>`:`<div class="card empty">${svg(I.order,38)}<div>${oTab==='completed'?'No received orders'+(q?' match':' yet')+'.':oTab==='cancelled'?'No cancelled orders'+(q?' match':'')+'.':'No open orders'+(q?' match':'')+'.'}</div></div>`;
@@ -5503,7 +5513,7 @@ function openPoUseBy(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
 const SPST={confirmed:['Confirmed','p-done'],partial:['Part supply','p-req'],shipped:['Shipped','p-transit'],cannot_supply:['Can’t supply','p-cancel']};
 const spPill=s=>s&&SPST[s]?`<span class="pill ${SPST[s][1]}">${SPST[s][0]}</span>`:'<span style="color:var(--faint)">Not confirmed yet</span>';
 const poSupNew=o=>!!(o&&o.supplier_updated_at&&(!o.supplier_seen_at||o.supplier_seen_at<o.supplier_updated_at));
-function poSupplierUpdatesCount(){return (S.orders||[]).filter(o=>(!scoped()||mine(o.location_id))&&poSupNew(o)&&!['received','cancelled'].includes(o.status)).length;}
+function poSupplierUpdatesCount(){return (S.orders||[]).filter(o=>poMine(o.location_id)&&poSupNew(o)&&!['received','cancelled'].includes(o.status)).length;}
 function poSupLink(o){const base=location.origin+location.pathname.replace(/index\.html$/,'').replace(/\/+$/,'');return o.supplier_token?`${base}/?supplier=${o.supplier_token}`:'';}
 function poSupplierPanel(o){if(!('supplier_token' in o))return '';const L=(o.lines||[]).filter(l=>!l.added_on_receipt);
   const dl=L.filter(l=>l.supplier_qty!=null&&+l.supplier_qty!==poOrdQ(l));const any=o.supplier_updated_at||L.some(l=>l.supplier_qty!=null);
@@ -5555,7 +5565,7 @@ function openOrder(id){
   else if((o.status==='placed'||o.status==='shipped')&&scoped()&&!mine(o.location_id))act=`<span class="lock">${svg(I.lock,14)} ${loc(o.location_id).code} receives</span>`;
   if((o.status==='placed'||o.status==='shipped')&&(!scoped()||mine(o.location_id))&&!HELPER){const nd=(o.lines||[]).filter(l=>(l.supplier_use_by||[]).length).length;act=`<button class="btn" data-ouseby="${o.id}" title="Use-by / best-before dates the supplier gave for this delivery">${svg(I.hourglass||I.calendar,15)} Supplier use-by${nd?` (${nd}/${(o.lines||[]).length})`:''}</button>`+act;}
   if(ROLE==='super_admin'&&['shipped','cancelled'].includes(o.status))act+=`<button class="btn" style="color:var(--crit);border-color:var(--crit)" data-odel="${o.id}">${svg(I.x,15)} Delete</button>`;
-  if(o.status==='placed'&&can('order.create')&&(!scoped()||mine(o.location_id)))act+=`<button class="btn" data-oedit="${o.id}">${svg(I.edit||I.settings,15)} Edit</button><button class="btn" style="color:var(--crit);border-color:var(--crit)" data-odel="${o.id}">${svg(I.x,15)} Delete</button>`;
+  if(o.status==='placed'&&(can('order.create')||poRaiser())&&poMine(o.location_id))act+=`<button class="btn" data-oedit="${o.id}">${svg(I.edit||I.settings,15)} Edit</button><button class="btn" style="color:var(--crit);border-color:var(--crit)" data-odel="${o.id}">${svg(I.x,15)} Delete</button>`;
   else if((o.status==='shipped'||o.status==='received')&&(!scoped()||mine(o.location_id))&&!o.reversed_at)act+=`<span class="lock" style="font-size:11.5px">${svg(I.lock,13)} Locked — ${o.status}</span>`;
   if(hasX('reverse')&&o.status==='received'&&!o.reversed_at)act+=`<button class="btn" style="color:var(--crit);border-color:var(--crit)" data-oreverse="${o.id}">${svg(I.alert,15)} Reverse</button>`;
   const body=`${o.reversed_at?`<div class="banner crit">${svg(I.alert,17)}<div><b>Reversed</b> on ${fmtDate(o.reversed_at)}${o.reverse_reason?` — ${esc(o.reverse_reason)}`:''}. Stock was removed and pushed to Square.</div></div>`:''}${o.status!=='received'?`<div class="banner transit">${svg(I.calendar,17)}<div><b>Expected ${fmtDate(o.expected_on)}</b> — ${etaText(o.expected_on)}. ${money(oValue(o))} to ${esc(loc(o.location_id).name)}.</div></div>`:`<div class="banner info">${svg(I.check,17)}<div>Received into ${esc(loc(o.location_id).name)}.</div></div>`}
@@ -5706,7 +5716,7 @@ function poDraw(){const body=document.getElementById('pof-body');if(!body)return
   body.querySelectorAll('[data-poc]').forEach(inp=>{inp.oninput=()=>{const id=inp.dataset.poc;const v=Math.max(0,+inp.value||0);POCOST[id]=v;const L=poLines.find(l=>l.item===id);if(L){L.cost=v;const tot=body.querySelector(`[data-pot="${id}"]`);if(tot)tot.textContent=money((+L.qty||0)*v);}pSum();};});
   pSum();}
 
-function poTemplateMain(){const ls=S.locations.filter(l=>poLocs().some(p=>p.id===l.id)&&(!scoped()||mine(l.id)));
+function poTemplateMain(){const ls=S.locations.filter(l=>poLocs().some(p=>p.id===l.id)&&poMine(l.id));
   if(!ls.length)return toast('Purchase orders can only be raised for the Central Warehouse or Perth.',true);
   if(ls.length===1)return poTemplateDl(ls[0].id);
   stackConfirm('Download purchase order template','Every stock item, ready to fill in',`<div class="field"><label>Deliver to</label><select id="pt-loc">${ls.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select><div class="hint">Items not sold there yet are marked “New”.</div></div><div class="hint">Fill in <b>Quantity (boxes)</b> (and cost if it changed), then use <b>Upload filled</b> on the Purchase Orders screen.</div>`,
@@ -5716,7 +5726,7 @@ function newOrder(o){
   o=(o&&o.id)?o:null;
   poLines=o?(o.lines||[]).map(l=>({item:l.item_id,qty:l.qty,cost:l.unit_cost})):[];poF={q:'',cat:'',show:o?'ordered':'all',lim:150};POCOST={};
   const so=S.suppliers.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
-  const lo=S.locations.filter(l=>(poLocs().some(p=>p.id===l.id)&&(!scoped()||mine(l.id)))||(o&&o.location_id===l.id)).map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('');
+  const lo=S.locations.filter(l=>(poLocs().some(p=>p.id===l.id)&&poMine(l.id))||(o&&o.location_id===l.id)).map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('');
   if(!lo){toast('Purchase orders can only be raised for the Central Warehouse or Perth. Request stock with a transfer instead.',true);return;}
   const sup=S.suppliers[0];const eta=o?(o.expected_on||today()):new Date(Date.now()+((sup&&sup.lead_days)||30)*864e5).toISOString().slice(0,10);
   const body=`${o&&o.emailed_at?`<div class="banner warn" style="margin-bottom:10px">${svg(I.inbox,17)}<div><b>This order has already been sent to the supplier</b>${o.emailed_to?' ('+esc(o.emailed_to)+')':''}. When you save your changes${natX('po.approve')?'':' and they are approved'}, the supplier is emailed an <b>AMENDED purchase order</b> listing what changed (copy to admin@shayona.com.au).</div></div>`:''}<section class="sec"><div class="sec-h"><h3>Order details</h3></div><div class="grid2"><div class="field"><label>Supplier</label><select id="po-sup">${so}</select></div><div class="field"><label>Deliver to</label><select id="po-loc">${lo}</select></div></div>
@@ -5728,7 +5738,7 @@ function newOrder(o){
       <div id="ped"></div><div class="po-total" style="display:flex;justify-content:flex-end;gap:14px;align-items:center;margin-top:8px"><div class="lbl">Order total (ex GST)</div><div class="val" id="po-total-val" style="font-weight:800;font-size:16px">$0.00</div></div></section>
     <section class="sec"><div class="field"><label>Notes</label><textarea id="po-notes" rows="2"></textarea></div></section><div class="banner info" id="psum">${svg(I.cost,17)}<div>Add items.</div></div><div id="po-catsum"></div>`;
   modal(o?'Edit purchase order '+o.code:'New purchase order',o?'Change this order (only possible before it ships)':'Place an order and set its ETA',body,`<button class="btn" data-close>Cancel</button><button class="btn primary" id="go">${svg(I.check,16)} ${o?'Save changes':'Place order'}</button>`,'full form');
-  restrictLocSelect('po-loc');
+  if(!poRaiser())restrictLocSelect('po-loc');   // “Raise purchase orders” access: every ordering site stays in the list
   {const pls=document.getElementById('po-loc');if(pls)pls.addEventListener('change',()=>pEd());}
   if(o){document.getElementById('po-sup').value=o.supplier_id;document.getElementById('po-loc').value=o.location_id;document.getElementById('po-eta').value=o.expected_on||today();document.getElementById('po-notes').value=o.notes||'';}
   pEd();
@@ -7210,6 +7220,7 @@ function vCatalog(v){
       <select class="filter" id="cen" title="Centre">${cenOpts}</select>
       <select class="filter" id="c">${cats.map(c=>`<option value="${c}">${c==='all'?'All categories':esc(c)}</option>`).join('')}</select>
       <select class="filter" id="cat-st" title="Filter by stock on hand${catCentre?'':' (choose a centre for one centre’s figures)'}">${CAT_STOCK.map(([k,l])=>`<option value="${k}"${catStock===k?' selected':''}>${l}</option>`).join('')}</select>
+      <button class="btn" data-itemcheck data-q="${esc(catSearch)}" title="Find out why an item isn’t listed">${svg(I.search,15)} Can’t find an item?</button>
       ${(()=>{const n=noPpcItems().length;return `<button class="btn${catNoPpc?' primary':''}" id="cat-noppc" title="Items with no packets per box can’t be transferred, ordered or invoiced — show just those so you can fill them in">${svg(I.alert,15)} No packets / box${n?` <span class="tag" style="${catNoPpc?'background:rgba(255,255,255,.25);color:inherit':'background:var(--warn-soft,#fff4e0);color:var(--warn,#b26a00)'}">${n}</span>`:' ✓'}</button>`;})()}
       <div class="spacer"></div>
       ${hasX('catalog.edit')?`<button class="btn" id="cat-nonstock">${svg(I.catalog,15)} Non-stock categories</button>`:''}${HELPER?'':`<button class="btn" id="cat-areas">${svg(I.location,15)} Areas &amp; aisles</button>`}<button class="btn" data-route="labels">${svg(I.receipt,15)} Shelf labels</button><button class="btn" id="cat-csv">${svg(I.receipt,15)} CSV</button><button class="btn" id="cat-xls">${svg(I.receipt,15)} Excel</button>
