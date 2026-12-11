@@ -30,7 +30,7 @@
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
-const APP_VERSION='2026.12.11-10';
+const APP_VERSION='2026.12.12-1';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -4556,8 +4556,12 @@ async function mgStockRender(el){
   el.innerHTML=`<div class="card empty">${svg(I.cost,30)}<div>Working out item margins…</div></div>`;
   const R=mgRange();const ids=(repCentre?[repCentre]:visLocs()).filter(Boolean);const g=MG.gst?1.1:1;
   const units={};let monthly=[],err='';
-  try{const{data,error}=await rpcAll('item_sales_period',{p_from:R.a.toISOString(),p_to:R.b.toISOString(),p_locs:ids});if(error)err=error.message;(data||[]).forEach(r=>{units[r.item_id]=+r.units||0;});}catch(e){err=String(e.message||e);}
-  try{const{data}=await sb.rpc('margin_monthly',{p_from:R.a.toISOString(),p_to:R.b.toISOString(),p_locs:ids,p_gst:MG.gst});monthly=data||[];}catch(e){}
+  const args={p_from:R.a.toISOString(),p_to:R.b.toISOString(),p_locs:ids};
+  const[r1,r2]=await Promise.all([sb.rpc('item_sales_period',args),sb.rpc('margin_monthly',{...args,p_gst:MG.gst})].map(p=>Promise.resolve(p).catch(e=>({error:e}))));
+  if(r1.error)err=r1.error.message||String(r1.error);
+  else if(Array.isArray(r1.data))r1.data.forEach(r=>{units[r.item_id]=+r.units||0;});                       // before migration 139
+  else Object.entries(r1.data||{}).forEach(([k,v])=>{units[k]=+v||0;});
+  if(!r2.error)monthly=r2.data||[];
   const stockAt=id=>ids.reduce((a,l)=>a+Math.max(0,onHand(l,id)),0);
   const rows=(S.items||[]).filter(i=>i.active!==false&&!i.hidden&&!nonStock(i)&&(!repCat||(i.category||'Uncategorised')===repCat)).map(it=>{
     const price=(+it.price||0)/g,cost=+it.unit_cost||0;const m=price>0?(price-cost)/price:null;const u=units[it.id]||0;const rev=u*price;const gp=rev-u*cost;
@@ -4579,7 +4583,7 @@ function mgStockDraw(el){const D=window._mg||{rows:[],monthly:[]};const all=D.ro
         <label style="font-size:13px;display:flex;gap:6px;align-items:center">Target <input type="number" id="mg-t" value="${T}" min="1" max="99" style="width:60px">%</label>
         <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="mg-gst"${MG.gst?' checked':''}> Prices include GST</label><button class="btn" id="mg-xls">${svg(I.receipt,15)} Excel</button></div>
       <div class="hint" style="flex-basis:100%;margin:4px 0 0"><b>${esc(D.R?D.R.label:'')}</b>${repCentre?' · '+esc(loc(repCentre).name):scoped()?' · your centres':' · all centres'}${repCat?' · '+esc(repCat):''}. Units sold come from Square sales in each item’s history; sales value = units × today’s Square price${MG.gst?' (GST taken out)':''}; cost = today’s product cost (average landed cost per packet). Shelf margin = (price − cost) ÷ price.</div></div>
-    ${D.err?`<div class="banner warn" style="margin-bottom:10px">${svg(I.alert,17)}<div>${/item_sales_period|schema cache/i.test(D.err)?'Run <b>138_margin_period.sql</b> in Supabase to see sales for a period.':esc(D.err)}</div></div>`:''}
+    ${D.err?`<div class="banner warn" style="margin-bottom:10px">${svg(I.alert,17)}<div>${/item_sales_period|schema cache/i.test(D.err)?'Run <b>138_margin_period.sql</b> and <b>139_fast_item_sales.sql</b> in Supabase to see sales for a period.':/timeout/i.test(D.err)?'Loading sales took too long — run <b>139_fast_item_sales.sql</b> in Supabase (it makes this report fast).':esc(D.err)}</div></div>`:''}
     <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(165px,1fr))">
       <div class="tile accent"><div class="lbl">Sales</div><div class="val tnum">${money0(rev)}</div><div class="meta">${Math.round(units).toLocaleString()} units · ${sold.length} items</div></div>
       <div class="tile"><div class="lbl">Cost of goods sold</div><div class="val tnum">${money0(rev-gp)}</div><div class="meta">at today’s cost</div></div>
