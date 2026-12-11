@@ -30,7 +30,7 @@
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
-const APP_VERSION='2026.12.11-8';
+const APP_VERSION='2026.12.11-9';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -4531,8 +4531,93 @@ function reportData(){
     invGst,aging,custAgg,invItemQty,invItemRev,invAvgPayDays};
 }
 
-function repTabs(){const t=[{id:'movement',label:'Stock movement',icon:I.transfer},{id:'purchases',label:'Purchases',icon:I.order},{id:'stocktake',label:'Stock take',icon:I.stocktake},{id:'losses',label:'Losses',icon:I.alert}];if(hasX('sales'))t.push({id:'sales',label:'Sales & invoices',icon:I.cost});return t;}
-function vReports(v){vReportsBase(v);if(repTab==='purchases'){const el=document.getElementById('rep-pi');if(el){try{vPurch(el,true);}catch(e){console.error('purchasing insights',e);}}}}
+function repTabs(){const t=[{id:'movement',label:'Stock movement',icon:I.transfer},{id:'purchases',label:'Purchases',icon:I.order},{id:'margins',label:'Item margins',icon:I.cost},{id:'stocktake',label:'Stock take',icon:I.stocktake},{id:'losses',label:'Losses',icon:I.alert}];if(hasX('sales'))t.push({id:'sales',label:'Sales & invoices',icon:I.cost});return t;}
+
+/* =================== ITEM MARGINS =================== */
+const MG={target:30,gst:false,q:'',flag:'all',sort:'gp',salesPer:'fy',salesQ:''};
+try{const t=+localStorage.getItem('mg.target');if(t>0&&t<100)MG.target=t;MG.gst=localStorage.getItem('mg.gst')==='1';}catch(e){}
+const mgPct=x=>x==null||!isFinite(x)?'—':(Math.round(x*1000)/10)+'%';
+const mgCol=(m,t)=>m==null?'var(--faint)':m<0?'var(--crit)':m<t/100?'var(--warn)':'var(--good)';
+/* ---- Stock control → Reports → Item margins: shelf price vs cost, and 12-month Square gross profit ---- */
+async function mgStockRender(el){
+  el.innerHTML=`<div class="card empty">${svg(I.cost,30)}<div>Working out item margins…</div></div>`;
+  const ids=(repCentre?[repCentre]:visLocs()).filter(Boolean);const sales={};
+  try{for(let from=0;;from+=1000){const{data,error}=await sb.from('item_sales_12m').select('item_id,qty,revenue').in('location_id',ids).range(from,from+999);if(error)break;(data||[]).forEach(r=>{const s=sales[r.item_id]=sales[r.item_id]||{u:0,r:0};s.u+=+r.qty||0;s.r+=+r.revenue||0;});if(!data||data.length<1000)break;}}catch(e){}
+  const stockAt=id=>ids.reduce((a,l)=>a+Math.max(0,onHand(l,id)),0);
+  const g=MG.gst?1.1:1;
+  const rows=(S.items||[]).filter(i=>i.active!==false&&!i.hidden&&(!repCat||(i.category||'Uncategorised')===repCat)).map(it=>{
+    const price=(+it.price||0)/g,cost=+it.unit_cost||0;const m=price>0?(price-cost)/price:null;const s=sales[it.id]||{u:0,r:0};const rev=s.r/g;const gp=rev-s.u*cost;
+    const oh=stockAt(it.id);return {it,price,cost,mpk:price-cost,m,u:s.u,rev,gp,rm:rev>0?gp/rev:null,oh,ohCost:oh*cost,ohRetail:oh*price};})
+    .filter(r=>r.price>0||r.u>0||r.oh>0);
+  window._mgRows=rows;mgStockDraw(el);}
+function mgStockDraw(el){const all=window._mgRows||[];const T=MG.target;const q=MG.q.trim().toLowerCase();
+  let rows=all.filter(r=>!q||(r.it.name+' '+(r.it.sku||'')).toLowerCase().winc(q));
+  if(MG.flag==='neg')rows=rows.filter(r=>r.m!=null&&r.m<0);else if(MG.flag==='low')rows=rows.filter(r=>r.m!=null&&r.m>=0&&r.m<T/100);else if(MG.flag==='nocost')rows=rows.filter(r=>!(r.cost>0));else if(MG.flag==='noprice')rows=rows.filter(r=>!(r.price>0));
+  const key={gp:r=>-r.gp,m:r=>r.m==null?9:r.m,rev:r=>-r.rev,name:r=>r.it.name}[MG.sort]||(r=>-r.gp);rows.sort((a,b)=>{const x=key(a),y=key(b);return typeof x==='string'?x.localeCompare(y):x-y;});
+  const sum=(a,f)=>a.reduce((s,r)=>s+(f(r)||0),0);const rev=sum(all,r=>r.rev),gp=sum(all,r=>r.gp);
+  const byCat={};all.forEach(r=>{const c=r.it.category||'Uncategorised';const x=byCat[c]=byCat[c]||{n:0,rev:0,gp:0,neg:0};x.n++;x.rev+=r.rev;x.gp+=r.gp;if(r.m!=null&&r.m<0)x.neg++;});
+  const neg=all.filter(r=>r.m!=null&&r.m<0).length,low=all.filter(r=>r.m!=null&&r.m>=0&&r.m<T/100).length,nocost=all.filter(r=>!(r.cost>0)).length;
+  el.innerHTML=`<div class="section-head"><h2>${svg(I.cost,17)} Item margins</h2></div>
+    <div class="rep-controls no-print"><div class="hint" style="flex:1;margin:0">Shelf margin = (Square price − product cost) ÷ price, per packet. Gross profit = last 12 months’ Square sales − units × today’s cost${repCentre?' at '+esc(loc(repCentre).name):scoped()?' at your centres':' at all centres'}. Product cost is the average landed cost per packet from purchase orders.</div>
+      <div class="rep-actions"><label style="font-size:13px;display:flex;gap:6px;align-items:center">Target margin <input type="number" id="mg-t" value="${T}" min="1" max="99" style="width:64px">%</label><label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="mg-gst"${MG.gst?' checked':''}> Prices include GST</label><button class="btn" id="mg-xls">${svg(I.receipt,15)} Excel</button></div></div>
+    <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">
+      <div class="tile accent"><div class="lbl">12-month sales</div><div class="val tnum">${money0(rev)}</div><div class="meta">Square, ex GST${MG.gst?'':' (as recorded)'}</div></div>
+      <div class="tile"><div class="lbl">Gross profit</div><div class="val tnum">${money0(gp)}</div><div class="meta">margin ${mgPct(rev?gp/rev:null)}</div></div>
+      <div class="tile${neg?' crit':''}" data-mgf="neg" style="cursor:pointer"><div class="lbl">Selling below cost</div><div class="val tnum">${neg}</div><div class="meta">items</div></div>
+      <div class="tile" data-mgf="low" style="cursor:pointer"><div class="lbl">Below ${T}% target</div><div class="val tnum">${low}</div><div class="meta">items</div></div>
+      <div class="tile" data-mgf="nocost" style="cursor:pointer"><div class="lbl">No cost recorded</div><div class="val tnum">${nocost}</div><div class="meta">margin can’t be worked out</div></div>
+      <div class="tile"><div class="lbl">Stock on hand</div><div class="val tnum">${money0(sum(all,r=>r.ohCost))}</div><div class="meta">at cost · ${money0(sum(all,r=>r.ohRetail))} at retail</div></div></div>
+    <h3 style="font-size:14px;margin:6px 0 8px">By category</h3>
+    <div class="tablewrap" style="margin-bottom:14px"><table><thead><tr><th>Category</th><th class="num">Items</th><th class="num">12-month sales</th><th class="num">Gross profit</th><th class="num">Margin</th><th class="num">Below cost</th></tr></thead><tbody>${Object.entries(byCat).sort((a,b)=>b[1].gp-a[1].gp).map(([c,x])=>{const m=x.rev?x.gp/x.rev:null;return `<tr><td>${esc(c)}</td><td class="num tnum">${x.n}</td><td class="num tnum">${money0(x.rev)}</td><td class="num tnum">${money0(x.gp)}</td><td class="num tnum" style="font-weight:700;color:${mgCol(m,T)}">${mgPct(m)}</td><td class="num tnum">${x.neg||'—'}</td></tr>`;}).join('')}</tbody></table></div>
+    <div class="toolbar no-print" style="flex-wrap:wrap;gap:8px"><div class="search">${svg(I.search,16)}<input id="mg-q" placeholder="Search item or code" value="${esc(MG.q)}"></div>
+      <select class="filter" id="mg-f"><option value="all">All items</option><option value="neg">Selling below cost</option><option value="low">Below target</option><option value="nocost">No cost</option><option value="noprice">No price in Square</option></select>
+      <select class="filter" id="mg-s"><option value="gp">Sort: gross profit</option><option value="m">Sort: lowest margin first</option><option value="rev">Sort: sales</option><option value="name">Sort: name</option></select><div class="spacer"></div><span class="hint">${rows.length} item${rows.length===1?'':'s'}</span></div>
+    <div class="tablewrap"><table><thead><tr><th>Item</th><th>Category</th><th class="num">Price / pkt</th><th class="num">Cost / pkt</th><th class="num">Margin / pkt</th><th class="num">Shelf margin</th><th class="num">Units (12 mo)</th><th class="num">Sales (12 mo)</th><th class="num">Gross profit</th><th class="num">Stock at cost</th></tr></thead><tbody>
+      ${rows.slice(0,500).map(r=>`<tr class="clickable" data-itm="${r.it.id}"><td><span class="icode">${esc(r.it.sku||'')}</span>${esc(r.it.name)}</td><td><span class="tag">${esc(r.it.category||'—')}</span></td><td class="num tnum">${r.price?money(r.price):'—'}</td><td class="num tnum">${r.cost?money(r.cost):'<span style="color:var(--warn)">none</span>'}</td><td class="num tnum">${r.price&&r.cost?money(r.mpk):'—'}</td><td class="num tnum" style="font-weight:700;color:${mgCol(r.m,T)}">${r.cost?mgPct(r.m):'—'}</td><td class="num tnum">${Math.round(r.u).toLocaleString()}</td><td class="num tnum">${money0(r.rev)}</td><td class="num tnum" style="color:${r.gp<0?'var(--crit)':'inherit'}">${r.cost?money0(r.gp):'—'}</td><td class="num tnum">${money0(r.ohCost)}</td></tr>`).join('')}
+    </tbody></table></div>${rows.length>500?`<div class="hint" style="margin-top:6px">Showing the first 500 — use search, the filter or Excel for the rest.</div>`:''}`;
+  const $=id=>document.getElementById(id);
+  $('mg-f').value=MG.flag;$('mg-s').value=MG.sort;
+  $('mg-f').onchange=e=>{MG.flag=e.target.value;mgStockDraw(el);};$('mg-s').onchange=e=>{MG.sort=e.target.value;mgStockDraw(el);};
+  $('mg-q').oninput=e=>{MG.q=e.target.value;clearTimeout(mgStockDraw._t);mgStockDraw._t=setTimeout(()=>{mgStockDraw(el);const i=document.getElementById('mg-q');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},200);};
+  $('mg-t').onchange=e=>{const t=+e.target.value;if(t>0&&t<100){MG.target=t;try{localStorage.setItem('mg.target',t);}catch(_){}}mgStockDraw(el);};
+  $('mg-gst').onchange=e=>{MG.gst=e.target.checked;try{localStorage.setItem('mg.gst',MG.gst?'1':'0');}catch(_){}mgStockRender(el);};
+  el.querySelectorAll('[data-mgf]').forEach(b=>b.onclick=()=>{MG.flag=b.dataset.mgf;mgStockDraw(el);});
+  $('mg-xls').onclick=()=>{if(!window.XLSX)return toast('Spreadsheet library still loading',true);const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Code','Item','Category','Price per packet','Cost per packet','Margin per packet','Shelf margin %','Units 12 months','Sales 12 months','Gross profit','Gross margin %','Stock on hand','Stock at cost','Stock at retail'],...all.map(r=>[r.it.sku||'',r.it.name,r.it.category||'',+r.price.toFixed(2),+r.cost.toFixed(2),+(r.price-r.cost).toFixed(2),r.m==null?'':Math.round(r.m*1000)/10,Math.round(r.u),Math.round(r.rev),Math.round(r.gp),r.rm==null?'':Math.round(r.rm*1000)/10,r.oh,Math.round(r.ohCost),Math.round(r.ohRetail)])]),'Item margins');
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Category','Items','Sales 12 months','Gross profit','Margin %'],...Object.entries(byCat).map(([c,x])=>[c,x.n,Math.round(x.rev),Math.round(x.gp),x.rev?Math.round(x.gp/x.rev*1000)/10:''])]),'By category');
+    XLSX.writeFile(wb,`item-margins_${today()}.xlsx`);toast('Excel downloaded');};
+}
+/* ---- Shayona Sales → Item margins: from issued invoices (price per box vs cost per box at the time of sale) ---- */
+function slMargins(el,warn){const T=MG.target;const t=slToday();
+  const from=MG.salesPer==='fy'?fyStartOf(t):MG.salesPer==='12m'?(()=>{const d=new Date();d.setMonth(d.getMonth()-12);return d.toISOString().slice(0,10);})():MG.salesPer==='90d'?new Date(Date.now()-90*864e5).toISOString().slice(0,10):MG.salesPer==='month'?t.slice(0,7)+'-01':'2000-01-01';
+  const inv=liveInv().filter(i=>d10(i.issue_date)>=from);
+  const byItem={},byCust={};let rev=0,cost=0,freeCost=0;
+  inv.forEach(i=>{const cn=invCustName(i);(i.lines||[]).forEach(l=>{const it=l.item_id?item(l.item_id):null;const q=+l.qty||0;const r=(+l.line_total||0)||(l.is_free?0:q*(+l.unit_price||0));
+    const cpb=l.cost_per_box!=null?+l.cost_per_box:(it?(+it.unit_cost||0)*Math.max(1,ppc(it)||1):0);const c=q*cpb;rev+=r;cost+=c;if(l.is_free)freeCost+=c;
+    const k=l.item_id||('d:'+(l.description||''));const a=byItem[k]=byItem[k]||{it,name:it?it.name:(l.description||'—'),sku:it?it.sku:'',bx:0,free:0,rev:0,cost:0,n:new Set()};a.bx+=l.is_free?0:q;a.free+=l.is_free?q:0;a.rev+=r;a.cost+=c;a.n.add(i.id);
+    const b=byCust[cn]=byCust[cn]||{rev:0,cost:0,n:new Set()};b.rev+=r;b.cost+=c;b.n.add(i.id);});});
+  const items=Object.values(byItem).filter(a=>!MG.salesQ||(a.name+' '+(a.sku||'')).toLowerCase().winc(MG.salesQ.toLowerCase())).sort((a,b)=>(b.rev-b.cost)-(a.rev-a.cost));
+  const gp=rev-cost;
+  el.innerHTML=warn+`<div class="rep-controls no-print"><div class="hint" style="flex:1;margin:0">Margin on issued invoices (ex GST): price charged per box − cost per box when the invoice was made (product cost per packet × packets per box). Free (FOC) boxes count as cost with no sales.</div>
+    <div class="rep-actions"><select class="filter" id="slm-per"><option value="month">This month</option><option value="90d">Last 90 days</option><option value="fy">This financial year</option><option value="12m">Last 12 months</option><option value="all">All time</option></select><button class="btn" id="slm-xls">${svg(I.receipt,15)} Excel</button></div></div>
+    <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">${slTile('Sales (ex GST)',money0(rev),inv.length+' invoice'+(inv.length===1?'':'s'))}${slTile('Cost of goods',money0(cost),freeCost?money0(freeCost)+' given free':'')}${slTile('Gross profit',money0(gp),'margin '+mgPct(rev?gp/rev:null),null,rev&&gp/rev<T/100?'crit':'')}${slTile('Items sold',items.length,'')}</div>
+    <div style="display:flex;gap:8px;align-items:center;margin:6px 0 8px;flex-wrap:wrap"><h3 style="margin:0;font-size:14px">By item</h3><div class="spacer"></div><div class="search">${svg(I.search,16)}<input id="slm-q" placeholder="Search item" value="${esc(MG.salesQ)}"></div></div>
+    <div class="tablewrap"><table><thead><tr><th>Item</th><th class="num">Boxes sold</th><th class="num">Free boxes</th><th class="num">Sales</th><th class="num">Avg price / box</th><th class="num">Cost</th><th class="num">Gross profit</th><th class="num">Margin</th><th class="num">Invoices</th></tr></thead><tbody>
+      ${items.map(a=>{const m=a.rev?(a.rev-a.cost)/a.rev:null;return `<tr${a.it?` class="clickable" data-itm="${a.it.id}"`:''}><td>${a.sku?`<span class="icode">${esc(a.sku)}</span>`:''}${esc(a.name)}</td><td class="num tnum">${Math.round(a.bx*100)/100}</td><td class="num tnum">${a.free||'—'}</td><td class="num tnum">${money(a.rev)}</td><td class="num tnum">${a.bx?money(a.rev/a.bx):'—'}</td><td class="num tnum">${money(a.cost)}</td><td class="num tnum" style="color:${a.rev-a.cost<0?'var(--crit)':'inherit'}">${money(a.rev-a.cost)}</td><td class="num tnum" style="font-weight:700;color:${mgCol(m,T)}">${mgPct(m)}</td><td class="num tnum">${a.n.size}</td></tr>`;}).join('')||`<tr><td colspan="9" style="text-align:center;color:var(--faint);padding:20px">No issued invoices in this period.</td></tr>`}
+    </tbody></table></div>
+    <h3 style="margin:16px 0 8px;font-size:14px">By customer</h3>
+    <div class="tablewrap"><table><thead><tr><th>Customer</th><th class="num">Invoices</th><th class="num">Sales</th><th class="num">Cost</th><th class="num">Gross profit</th><th class="num">Margin</th></tr></thead><tbody>
+      ${Object.entries(byCust).sort((a,b)=>(b[1].rev-b[1].cost)-(a[1].rev-a[1].cost)).map(([c,b])=>{const m=b.rev?(b.rev-b.cost)/b.rev:null;return `<tr><td>${esc(c)}</td><td class="num tnum">${b.n.size}</td><td class="num tnum">${money(b.rev)}</td><td class="num tnum">${money(b.cost)}</td><td class="num tnum">${money(b.rev-b.cost)}</td><td class="num tnum" style="font-weight:700;color:${mgCol(m,T)}">${mgPct(m)}</td></tr>`;}).join('')}
+    </tbody></table></div>`;
+  const per=document.getElementById('slm-per');per.value=MG.salesPer;per.onchange=e=>{MG.salesPer=e.target.value;slMargins(el,warn);};
+  const sq=document.getElementById('slm-q');sq.oninput=e=>{MG.salesQ=e.target.value;clearTimeout(slMargins._t);slMargins._t=setTimeout(()=>{slMargins(el,warn);const i=document.getElementById('slm-q');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},200);};
+  document.getElementById('slm-xls').onclick=()=>{if(!window.XLSX)return toast('Spreadsheet library still loading',true);const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Code','Item','Boxes sold','Free boxes','Sales','Cost','Gross profit','Margin %','Invoices'],...items.map(a=>[a.sku||'',a.name,a.bx,a.free,Math.round(a.rev*100)/100,Math.round(a.cost*100)/100,Math.round((a.rev-a.cost)*100)/100,a.rev?Math.round((a.rev-a.cost)/a.rev*1000)/10:'',a.n.size])]),'By item');
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Customer','Invoices','Sales','Cost','Gross profit','Margin %'],...Object.entries(byCust).map(([c,b])=>[c,b.n.size,Math.round(b.rev*100)/100,Math.round(b.cost*100)/100,Math.round((b.rev-b.cost)*100)/100,b.rev?Math.round((b.rev-b.cost)/b.rev*1000)/10:''])]),'By customer');
+    XLSX.writeFile(wb,`invoice-margins_${today()}.xlsx`);toast('Excel downloaded');};
+}
+
+function vReports(v){vReportsBase(v);if(repTab==='margins'){v.insertAdjacentHTML('beforeend','<div id="rep-mg"></div>');const el=document.getElementById('rep-mg');if(el)mgStockRender(el);}if(repTab==='purchases'){const el=document.getElementById('rep-pi');if(el){try{vPurch(el,true);}catch(e){console.error('purchasing insights',e);}}}}
 function vReportsBase(v){
   const R=reportData();
   if(!repTabs().some(t=>t.id===repTab))repTab='movement';
@@ -9878,7 +9963,7 @@ let invCredits=[],cnSearch='',cnFilter='all',cnDraft=null;
 const CN_REASONS=[['return','Stock return (resaleable)'],['expired','Expired stock returned'],['damaged','Damaged stock returned'],['short','Short supply (not delivered)'],['price','Pricing error / discount'],['other','Other']];
 const cnReasonLabel=r=>(CN_REASONS.find(x=>x[0]===r)||[r,r||'—'])[1];
 const CN_STOCK=['return','expired','damaged','short'];
-const SALES_TABS=[['dash','Dashboard',I.chart],['invoice','Create Invoice',I.cost],['credits','Credit Notes',I.sync],['customers','Customers',I.users],['statements','Customer Statements',I.receipt],['ageing','Ageing',I.alert],['tx','Transactions',I.search]];
+const SALES_TABS=[['dash','Dashboard',I.chart],['invoice','Create Invoice',I.cost],['credits','Credit Notes',I.sync],['customers','Customers',I.users],['statements','Customer Statements',I.receipt],['ageing','Ageing',I.alert],['tx','Transactions',I.search],['margins','Item margins',I.chart]];
 const PAY_METHODS=[['bank','Bank transfer'],['card','Card'],['cash','Cash'],['cheque','Cheque'],['other','Other']];
 const payMethodLabel=m=>(PAY_METHODS.find(p=>p[0]===m)||[m,m||'—'])[1];
 const d10=d=>String(d||'').slice(0,10);
@@ -9935,7 +10020,7 @@ function renderSalesTab(){
   const el=document.getElementById('sl-body');if(!el)return;destroyCharts();
   const warn=window._salesSetupMissing?`<div class="banner warn" style="margin-bottom:12px">${svg(I.alert,17)}<div>Run <b>49_sales_ledger.sql</b> and <b>50_credit_notes.sql</b> in Supabase to turn on payments, credit notes, statements and ageing.</div></div>`:
     window._creditsSetupMissing?`<div class="banner warn" style="margin-bottom:12px">${svg(I.alert,17)}<div>Run <b>50_credit_notes.sql</b> in Supabase to turn on credit notes.</div></div>`:'';
-  ({dash:slDash,invoice:slInvoices,credits:slCredits,customers:slCustomers,statements:slStatements,ageing:slAgeing,tx:slTx}[salesTab]||slDash)(el,warn);
+  ({dash:slDash,invoice:slInvoices,credits:slCredits,customers:slCustomers,statements:slStatements,ageing:slAgeing,tx:slTx,margins:slMargins}[salesTab]||slDash)(el,warn);
 }
 const slTile=(lbl,val,meta,go,cls)=>`<div class="tile ${cls||''}"${go?` data-slgo="${go}" style="cursor:pointer"`:''}><div class="lbl">${lbl}</div><div class="val tnum">${val}</div>${meta?`<div class="meta">${meta}</div>`:''}</div>`;
 function slBindGo(el){el.querySelectorAll('[data-slgo]').forEach(b=>b.onclick=()=>{const[t,f]=b.dataset.slgo.split(':');if(t==='invoice'&&f)invFilter=f;slSetTab(t);});}
