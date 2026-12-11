@@ -30,7 +30,7 @@
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
-const APP_VERSION='2026.12.11-2';
+const APP_VERSION='2026.12.11-3';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -7394,9 +7394,11 @@ function ccBtn(){
 }
 /* ---- Centre range: switch items on/off for sale at a centre, in Square and the app ---- */
 let rgLoc='',rgShow='all',rgCat='all',rgQ='',rgSel=new Set();
-const rgCentres=()=>S.locations.filter(l=>l.square_location_id&&!l.is_hub).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+/* Central Warehouse included (its real Square setting — elsewhere the app treats the warehouse as stocking everything) */
+const sqAt=(it,l)=>!it||!l?true:(!Array.isArray(it.sale_locs)?true:it.sale_locs.includes(l));
+const rgCentres=()=>S.locations.filter(l=>l.square_location_id).sort((a,b)=>(b.is_hub?1:0)-(a.is_hub?1:0)||String(a.name).localeCompare(String(b.name)));
 function rgLocIds(){return rgLoc==='*'?rgCentres().map(l=>l.id):(rgLoc?[rgLoc]:[]);}
-function rgOnCount(it){return rgLocIds().filter(l=>sellsAt(it,l)).length;}
+function rgOnCount(it){return rgLocIds().filter(l=>sqAt(it,l)).length;}
 /* per-centre Square sales (units, last 12 months) for the "needs enabling / can disable" review */
 let rgWin=null,rgWinLoading=false;
 async function rgLoadWin(){
@@ -7407,8 +7409,8 @@ async function rgLoadWin(){
 }
 const rgSoldAt=(l,id)=>(rgWin&&rgWin[l]&&rgWin[l][id])||0;
 const rgIsNew=i=>i.sq_created_at&&(Date.now()-new Date(i.sq_created_at).getTime())<90*864e5;
-const rgNeedsOn=(i,l)=>!sellsAt(i,l)&&(onHand(l,i.id)>0||rgSoldAt(l,i.id)>0);           // sold or stocked, but switched off
-const rgCanOff=(i,l)=>sellsAt(i,l)&&onHand(l,i.id)<=0&&rgSoldAt(l,i.id)<=0&&!rgIsNew(i);  // switched on, but no stock and no sales in 12 months
+const rgNeedsOn=(i,l)=>!sqAt(i,l)&&(onHand(l,i.id)>0||rgSoldAt(l,i.id)>0);           // sold or stocked, but switched off
+const rgCanOff=(i,l)=>sqAt(i,l)&&onHand(l,i.id)<=0&&rgSoldAt(l,i.id)<=0&&!rgIsNew(i);  // switched on, but no stock and no sales in 12 months
 const rgPool=()=>S.items.filter(i=>i.active!==false&&i.square_variation_id);
 /* missing product code (SKU) or barcode */
 const noSku=i=>!String((i&&i.sku)||'').trim(),noBar=i=>!String((i&&i.barcode)||'').trim();
@@ -7423,7 +7425,7 @@ function rgList(){
     if(rgShow==='off')return rgOnCount(i)<n;
     if(rgShow==='need_on')return ids.some(l=>rgNeedsOn(i,l));
     if(rgShow==='can_off')return ids.some(l=>rgCanOff(i,l));
-    if(rgShow==='nocode')return noCode(i)&&ids.some(l=>sellsAt(i,l));
+    if(rgShow==='nocode')return noCode(i)&&ids.some(l=>sqAt(i,l));
     return true;}).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
 }
 /* one-click per centre: enable everything it sells/stocks, or disable everything it doesn't */
@@ -7435,7 +7437,7 @@ function rgFixCentre(l,mode){
 function rgSummary(cs){
   if(!rgWin)return `<div class="card pad" style="margin-bottom:12px;color:var(--muted);font-size:13px">${svg(I.chart,15)} Checking each centre’s sales and stock…</div>`;
   const pool=rgPool();
-  const rows=cs.map(l=>{let on=0,need=0,off=0,nc=0;pool.forEach(i=>{const s=sellsAt(i,l.id);if(s)on++;if(rgNeedsOn(i,l.id))need++;if(rgCanOff(i,l.id))off++;if(s&&noCode(i))nc++;});return{l,on,need,off,nc};});
+  const rows=cs.map(l=>{let on=0,need=0,off=0,nc=0;pool.forEach(i=>{const s=sqAt(i,l.id);if(s)on++;if(rgNeedsOn(i,l.id))need++;if(rgCanOff(i,l.id))off++;if(s&&noCode(i))nc++;});return{l,on,need,off,nc};});
   const tn=rows.reduce((s,r)=>s+r.need,0);
   const act=S.items.filter(i=>i.active!==false),nB=act.filter(noBar).length,nS=act.filter(noSku).length,nBoth=act.filter(i=>noBar(i)&&noSku(i)).length;
   return `<div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr));margin:0 0 12px">
@@ -7496,7 +7498,7 @@ function renderRange(body){
   const ck=document.getElementById('rg-check');if(ck)ck.onclick=()=>{const ids=[...rgSel].slice(0,50);if(!ids.length)return toast('Tick up to 50 items to check',true);rgInspect(ids);};
   document.getElementById('rg-csv').onclick=()=>{const nm=rgLoc==='*'?'all-centres':(loc(rgLoc).code||'centre');
     downloadCSV(`centre-range_${nm}_${rgShow}_${today()}.csv`,['Product code','Barcode','Item','Category','Missing',single?'On hand here':'Centres selling',single?'Sold here 12 mo':'Sold 12 mo (all)',single?'For sale here':'Centres for sale'],
-      L.map(i=>[i.sku||'',i.barcode||'',i.name,i.category||'',missLbl(i),single?onHand(single,i.id):rgOnCount(i)+'/'+n,Math.round(single?rgSoldAt(single,i.id):(soldBy[i.id]||0)),single?(sellsAt(i,single)?'yes':'no'):rgOnCount(i)]));};
+      L.map(i=>[i.sku||'',i.barcode||'',i.name,i.category||'',missLbl(i),single?onHand(single,i.id):rgOnCount(i)+'/'+n,Math.round(single?rgSoldAt(single,i.id):(soldBy[i.id]||0)),single?(sqAt(i,single)?'yes':'no'):rgOnCount(i)]));};
   document.getElementById('rg-on').onclick=()=>rgConfirm([...rgSel],true);
   document.getElementById('rg-off').onclick=()=>rgConfirm([...rgSel],false);
 }
@@ -7576,7 +7578,7 @@ function catFiltered(){
   if(catNoPpc||catCat==='__noppc')list=list.filter(i=>!(i.pack_per_carton>0)&&!i.hidden&&i.active!==false);
   if(catCentre)list=list.filter(i=>sellsAt(i,catCentre)||onHand(catCentre,i.id)>0);   // that centre's range (hubs: everything)
   if(catCat!=='all'&&catCat!=='__noppc')list=list.filter(i=>i.category===catCat);
-  if(q)list=list.filter(i=>i.name.toLowerCase().winc(q)||(i.sku||'').toLowerCase().winc(q));
+  if(q)list=list.filter(i=>(i.name+' '+(i.sku||'')+' '+(i.barcode||'')).toLowerCase().winc(q));
   if(catStock!=='all'&&S.stockLoaded){const f={instock:n=>n>0,zero:n=>n===0,neg:n=>n<0,none:n=>n<=0}[catStock];
     if(f)list=list.filter(i=>f(catOnHand(i)));
     else if(catStock==='noloc')list=list.filter(i=>catOnHand(i)>0&&!catLocSet(i.id));
@@ -7673,8 +7675,12 @@ function catList(){
   const list=catFiltered();
   const ohLbl=catCentre?('On hand ('+loc(catCentre).code+')'):(scoped()?'On hand (your centres)':'Total on hand');
   const showLoc=!!catCentre;
+  const q0=(catSearch||'').trim().toLowerCase();let outMsg='';
+  if(q0.length>=2){const shown=new Set(list.map(i=>i.id));const why=it=>it.active===false?'archived in Square':it.hidden?'hidden by Catalogue clean-up':nonStock(it)?`non-stock category “${esc(it.category||'')}”`:(scoped()&&!itemInMyRange(it))?'not on sale at your centre':(catCentre&&!sellsAt(it,catCentre)&&onHand(catCentre,it.id)<=0)?`not on sale at ${esc(loc(catCentre).name)}`:'';
+    const out=(S.allItems||S.items).filter(i=>!shown.has(i.id)&&(i.name+' '+(i.sku||'')+' '+(i.barcode||'')).toLowerCase().winc(q0)).map(i=>({i,w:why(i)})).filter(x=>x.w).slice(0,8);
+    if(out.length)outMsg=`<div class="banner info" style="margin-bottom:10px">${svg(I.info,17)}<div><b>${out.length} more matching item${out.length===1?'':'s'} not listed here:</b> ${out.map(x=>`<a href="#" data-itm="${x.i.id}">${esc(x.i.sku||'')} ${esc(x.i.name)}</a> <span style="color:var(--muted)">(${x.w})</span>`).join('; ')}.${out.some(x=>/non-stock/.test(x.w))&&hasX('catalog.edit')?' Non-stock categories are sales-only — change the list with <b>Non-stock categories</b>.':''}</div></div>`;}
   const hubMsg=catHub===false?`<div class="banner warn" style="margin-bottom:10px">${svg(I.alert,17)}<div>Central Warehouse figures couldn’t be loaded just now. <button class="btn sm" id="cat-hubretry">Try again</button></div></div>`:'';
-  document.getElementById('list').innerHTML=hubMsg+`<div class="tablewrap"><table><thead><tr><th>Item</th><th>Category</th><th class="num">Cost/pkt</th><th class="num">Pkts/box</th><th class="num">Price</th><th class="num">${ohLbl}</th><th class="num">In boxes</th>${hv?`<th class="num" title="Central Warehouse stock on hand right now">Warehouse on hand</th><th class="num" title="Central Warehouse stock on hand minus what is set aside for transfer requests and pending write-offs">Warehouse available</th><th class="num" title="On supplier orders (placed or shipped) coming into the Central Warehouse">Warehouse on order</th>${showAl?'<th class="num" title="Your centre’s share of Central Warehouse stock still available to request">Your allocation left</th>':''}`:''}${showLoc?'<th>Stored location</th><th>Best-before</th>':''}</tr></thead><tbody>${list.map(i=>{const t=catOnHand(i);const bl=showLoc?binLabel(catCentre,i.id):'';const bx=pktToBox(t,i);return `<tr class="clickable" data-itm="${i.id}"><td><div style="font-weight:600"><span class="icode">${esc(i.sku||'')}</span>${esc(i.name)}</div></td><td><span class="tag">${esc(i.category||'—')}</span></td><td class="num tnum">${money(i.unit_cost)}</td><td class="num tnum">${natX('catalog.edit')&&(catPpcEdit||!(i.pack_per_carton>0))?`<input type="number" min="1" step="1" data-ppc="${i.id}" value="${i.pack_per_carton||''}" placeholder="set" title="Packets per box — type and press Enter" style="width:64px;padding:4px 6px;border:1px solid ${i.pack_per_carton?'var(--border)':'var(--warn)'};border-radius:6px;background:var(--surface);color:var(--ink);text-align:right">`:(i.pack_per_carton||'<span style="color:var(--faint)">—</span>')}</td><td class="num tnum">${money(i.price)}</td><td class="num tnum">${S.stockLoaded?t:'<span style="color:var(--faint)" title="Stock is still loading">…</span>'}</td><td class="num tnum">${!S.stockLoaded?'':bx==null?'<span style="color:var(--faint)">—</span>':(Math.round(bx*100)/100)}</td>${hv?(()=>{const h=hv[i.id]||{};return `<td class="num tnum">${catPk(h.cw_on_hand||0,i)}</td><td class="num tnum"${(h.cw_reserved||0)>0?` title="${h.cw_on_hand||0} on hand − ${h.cw_reserved} reserved"`:''}>${catPk(h.cw_available!=null?Math.max(0,h.cw_available):0,i)}</td><td class="num tnum"${h.cw_next_eta?` title="Next delivery expected ${fmtDate(h.cw_next_eta)}"`:''}>${h.cw_on_order?`${catPk(h.cw_on_order,i)}${h.cw_next_eta?`<div style="font-size:10.5px;color:var(--transit)">ETA ${fmtDate(h.cw_next_eta)}</div>`:''}`:'<span style="color:var(--faint)">—</span>'}</td>${showAl?`<td class="num tnum">${h.my_alloc_remaining==null?'<span style="color:var(--faint)">—</span>':`<span style="${h.my_alloc_remaining<0?'color:var(--crit);font-weight:700':''}">${catPk(h.my_alloc_remaining,i)}</span>`}</td>`:''}`;})():''}${showLoc?`<td data-catloc="${i.id}">${catLocCell(i.id)}</td><td style="font-size:12px">${bbCellHtml(catCentre,i.id)}</td>`:''}</tr>`;}).join('')}</tbody></table></div>${!showLoc?`<div class="hint" style="margin-top:8px">Choose a centre at the top to see and set <b>locations</b> and <b>best-before dates</b>.</div>`:''}`;
+  document.getElementById('list').innerHTML=hubMsg+outMsg+`<div class="tablewrap"><table><thead><tr><th>Item</th><th>Category</th><th class="num">Cost/pkt</th><th class="num">Pkts/box</th><th class="num">Price</th><th class="num">${ohLbl}</th><th class="num">In boxes</th>${hv?`<th class="num" title="Central Warehouse stock on hand right now">Warehouse on hand</th><th class="num" title="Central Warehouse stock on hand minus what is set aside for transfer requests and pending write-offs">Warehouse available</th><th class="num" title="On supplier orders (placed or shipped) coming into the Central Warehouse">Warehouse on order</th>${showAl?'<th class="num" title="Your centre’s share of Central Warehouse stock still available to request">Your allocation left</th>':''}`:''}${showLoc?'<th>Stored location</th><th>Best-before</th>':''}</tr></thead><tbody>${list.map(i=>{const t=catOnHand(i);const bl=showLoc?binLabel(catCentre,i.id):'';const bx=pktToBox(t,i);return `<tr class="clickable" data-itm="${i.id}"><td><div style="font-weight:600"><span class="icode">${esc(i.sku||'')}</span>${esc(i.name)}</div></td><td><span class="tag">${esc(i.category||'—')}</span></td><td class="num tnum">${money(i.unit_cost)}</td><td class="num tnum">${natX('catalog.edit')&&(catPpcEdit||!(i.pack_per_carton>0))?`<input type="number" min="1" step="1" data-ppc="${i.id}" value="${i.pack_per_carton||''}" placeholder="set" title="Packets per box — type and press Enter" style="width:64px;padding:4px 6px;border:1px solid ${i.pack_per_carton?'var(--border)':'var(--warn)'};border-radius:6px;background:var(--surface);color:var(--ink);text-align:right">`:(i.pack_per_carton||'<span style="color:var(--faint)">—</span>')}</td><td class="num tnum">${money(i.price)}</td><td class="num tnum">${S.stockLoaded?t:'<span style="color:var(--faint)" title="Stock is still loading">…</span>'}</td><td class="num tnum">${!S.stockLoaded?'':bx==null?'<span style="color:var(--faint)">—</span>':(Math.round(bx*100)/100)}</td>${hv?(()=>{const h=hv[i.id]||{};return `<td class="num tnum">${catPk(h.cw_on_hand||0,i)}</td><td class="num tnum"${(h.cw_reserved||0)>0?` title="${h.cw_on_hand||0} on hand − ${h.cw_reserved} reserved"`:''}>${catPk(h.cw_available!=null?Math.max(0,h.cw_available):0,i)}</td><td class="num tnum"${h.cw_next_eta?` title="Next delivery expected ${fmtDate(h.cw_next_eta)}"`:''}>${h.cw_on_order?`${catPk(h.cw_on_order,i)}${h.cw_next_eta?`<div style="font-size:10.5px;color:var(--transit)">ETA ${fmtDate(h.cw_next_eta)}</div>`:''}`:'<span style="color:var(--faint)">—</span>'}</td>${showAl?`<td class="num tnum">${h.my_alloc_remaining==null?'<span style="color:var(--faint)">—</span>':`<span style="${h.my_alloc_remaining<0?'color:var(--crit);font-weight:700':''}">${catPk(h.my_alloc_remaining,i)}</span>`}</td>`:''}`;})():''}${showLoc?`<td data-catloc="${i.id}">${catLocCell(i.id)}</td><td style="font-size:12px">${bbCellHtml(catCentre,i.id)}</td>`:''}</tr>`;}).join('')}</tbody></table></div>${!showLoc?`<div class="hint" style="margin-top:8px">Choose a centre at the top to see and set <b>locations</b> and <b>best-before dates</b>.</div>`:''}`;
   {const hr=document.getElementById('cat-hubretry');if(hr)hr.onclick=()=>{catHub=null;loadCatHub(true).then(()=>{if(route==='catalog')catList();});};}
   if(showLoc&&!S.batches&&!catList._bbLoading){catList._bbLoading=1;loadBatches().then(()=>{catList._bbLoading=0;if(route==='catalog')catList();}).catch(()=>{catList._bbLoading=0;});}
 }
