@@ -30,7 +30,7 @@
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
-const APP_VERSION='2026.12.11-7';
+const APP_VERSION='2026.12.11-8';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -4188,7 +4188,7 @@ async function vWarehouse(v){
   const pend=(whData.req||[]).filter(r=>r.status==='pending').length;
   v.innerHTML=`<div class="rep-tabs no-print" style="margin:0 0 14px"><button class="rep-tab ${whTab==='alloc'?'active':''}" data-whtab="alloc">${mgr?'Allocation by centre':'My allocation'}</button><button class="rep-tab ${whTab==='req'?'active':''}" data-whtab="req">Allocation requests<span id="wh-pend"></span></button>${mgr?`<button class="rep-tab ${whTab==='plan'?'active':''}" data-whtab="plan">Warehouse stock plan</button>`:''}</div><div id="wh-body"><div class="card empty">${svg(I.box,30)}<div>Loading…</div></div></div>`;
   v.querySelectorAll('[data-whtab]').forEach(b=>b.onclick=()=>{whTab=b.dataset.whtab;vWarehouse(v);});
-  const [al,rq]=await Promise.all([sb.rpc('cw_allocation').then(x=>{if(x.error)throw x.error;return x.data||[];}).catch(e=>{console.error(e);return null;}),
+  const [al,rq]=await Promise.all([rpcAll('cw_allocation',null,['item_id','location_id']).then(x=>{if(x.error)throw x.error;return x.data||[];}).catch(e=>{console.error(e);return null;}),
     sb.from('allocation_requests').select('*').order('requested_at',{ascending:false}).limit(300).then(x=>x.data||[])]);
   whData.alloc=al||[];whData.req=rq||[];
   const pn=whData.req.filter(r=>r.status==='pending').length;const pe=document.getElementById('wh-pend');if(pe&&pn)pe.innerHTML=` <span class="badge-count" style="margin-left:6px">${pn}</span>`;
@@ -4249,7 +4249,7 @@ function whRequests(el){const mgr=whMgr();const rq=whData.req;const pill=s=>({pe
 }
 async function whPlan(el){
   el.innerHTML=`<div class="card empty">${svg(I.chart,30)}<div>Working out the warehouse plan from every centre's sales…</div></div>`;
-  const{data,error}=await sb.rpc('cw_planning');if(error){el.innerHTML=`<div class="banner warn">${svg(I.alert,17)}<div>${esc(error.message)}</div></div>`;return;}
+  const{data,error}=await rpcAll('cw_planning');if(error){el.innerHTML=`<div class="banner warn">${svg(I.alert,17)}<div>${esc(error.message)}</div></div>`;return;}
   const cfg=Object.assign({cw_lead_days:90,cw_safety_days:30,cw_cover_days:90,cw_excluded:[]},S.rptCfg||{});
   const L=+cfg.cw_lead_days||90,SF=+cfg.cw_safety_days||30,CV=+cfg.cw_cover_days||90;
   const rows=(data||[]).map(r=>{const it=item(r.item_id);const ads=+r.demand_per_day||0;const cw=Math.max(0,r.cw_on_hand-r.cw_reserved);
@@ -5028,7 +5028,7 @@ function pkWarnInner(t,l){const it=item(l.item_id);const pickPk=Math.max(0,+pkCo
 function openPicking(id){
   const t=S.transfers.find(x=>x.id===id);if(!t)return;
   pkId=id; pkCounts={}; pkDirty=new Set(); pkFrom={};pkAisle={};pkOther=new Set();pkSplit={};pkLineItem={}; pkTouched=new Set(); pkSrc={loc:null,onhand:{}}; pkExp={}; (t.lines||[]).forEach(l=>{pkCounts[l.id]=(l.qty_picked||0);if((l.qty_picked||0)>0)pkTouched.add(l.id);pkFrom[l.id]=areaOf(t.from_location,l.item_id);pkAisle[l.id]=aisleOf(t.from_location,l.item_id);pkExp[l.id]=l.pick_expiry||'';pkLineItem[l.id]=l.item_id;if(Array.isArray(l.pick_splits)&&l.pick_splits.length>1){const it0=item(l.item_id);pkFrom[l.id]=l.pick_splits[0].area||'';pkAisle[l.id]=l.pick_splits[0].aisle||'';pkSplit[l.id]=l.pick_splits.slice(1).map(r=>({k:(r.area||'')+'||'+(r.aisle||''),qty:ppc(it0)?pk2boxWhole(+r.qty||0,it0):(+r.qty||0)}));}});
-  sb.rpc('centre_stock',{p_loc:t.from_location}).then(({data})=>{pkSrc={loc:t.from_location,onhand:{}};(data||[]).forEach(r=>{pkSrc.onhand[r.item_id]=r.on_hand;});renderPkList(t);}).catch(()=>{});
+  rpcAll('centre_stock',{p_loc:t.from_location}).then(({data})=>{pkSrc={loc:t.from_location,onhand:{}};(data||[]).forEach(r=>{pkSrc.onhand[r.item_id]=r.on_hand;});renderPkList(t);}).catch(()=>{});
   const camOk=('BarcodeDetector' in window);
   const head=`<div class="banner info">${svg(I.box,17)}<div><b>Picking for ${esc(loc(t.to_location).name)}.</b> Enter the number of <b>boxes</b> you're sending — <b>0 if not sending</b>. Enter what you’re sending now — leave a line <b>blank</b> to not send it this time — then <b>Complete picking</b>; anything not sent can go on a <b>back order</b>. Dispatch comes later, when the freight company collects it.</div></div>
     <div style="display:flex;gap:8px;margin-bottom:12px"><div class="search" style="flex:1;max-width:none">${svg(I.search,16)}<input id="pk-scan" placeholder="Scan barcode, or search name / code" autocomplete="off"></div>${camOk?`<button class="btn" id="pk-cam">${svg(I.box,16)} Camera</button>`:''}${canDispatchT(t)?`<button class="btn" id="pk-extra" title="Send an item that wasn’t requested">${svg(I.plus,16)} Add item</button>`:''}</div>
@@ -5126,7 +5126,7 @@ async function openQuickTransfer(pre){
     <div class="field" style="margin-top:10px"><label>Note (optional)</label><input id="qt-note" placeholder="e.g. urgent — for the weekend"></div>`;
   modal('Direct transfer (no approval)','Send stock to another centre straight away',body,`<button class="btn" data-close>Cancel</button><button class="btn primary" id="qt-go" disabled>${svg(I.check,16)} Transfer now</button>`,'form');
   const fromS=document.getElementById('qt-from'),toS=document.getElementById('qt-to'),q=document.getElementById('qt-q'),res=document.getElementById('qt-res');
-  const loadAvail=async()=>{QT.avail={};if(!QT.from){draw();return;}try{const{data}=await sb.rpc('centre_stock',{p_loc:QT.from});(data||[]).forEach(r=>{QT.avail[r.item_id]=+r.on_hand||0;});}catch(e){}draw();};
+  const loadAvail=async()=>{QT.avail={};if(!QT.from){draw();return;}try{const{data}=await rpcAll('centre_stock',{p_loc:QT.from});(data||[]).forEach(r=>{QT.avail[r.item_id]=+r.on_hand||0;});}catch(e){}draw();};
   const canRecv=()=>!!QT.to&&(!scoped()||mine(QT.to));
   const pool=()=>orderableItems().filter(i=>!tfCatExcl(i.category));
   const avBx=it=>{const pk=QT.avail[it.id]!=null?QT.avail[it.id]:onHand(QT.from,it.id);return ppc(it)?boxDec(pk,it):pk;};
@@ -5305,14 +5305,14 @@ let dLines=[],tfExceed=false,tfUnit='pkt',tfUploaded=false;
 let tfSrc={loc:null,avail:{},onhand:{}};
 async function loadTfSrc(locId){
   tfSrc={loc:locId,avail:{},onhand:{}};
-  try{const{data,error}=await sb.rpc('centre_stock',{p_loc:locId});if(!error&&data)data.forEach(r=>{tfSrc.avail[r.item_id]=r.available;tfSrc.onhand[r.item_id]=r.on_hand;});}catch(e){console.error('centre_stock',e);}
+  try{const{data,error}=await rpcAll('centre_stock',{p_loc:locId});if(!error&&data)data.forEach(r=>{tfSrc.avail[r.item_id]=r.available;tfSrc.onhand[r.item_id]=r.on_hand;});}catch(e){console.error('centre_stock',e);}
   if(document.getElementById('ed'))edLines(); else if(document.getElementById('sum'))sum();
 }
 /* Live destination stock (bypasses RLS / stale cache), so the form matches the approval screen */
 let tfDest={loc:null,onhand:{}};
 async function loadTfDest(locId){
   tfDest={loc:locId,onhand:{}};
-  try{const{data,error}=await sb.rpc('centre_stock',{p_loc:locId});if(!error&&data)data.forEach(r=>{tfDest.onhand[r.item_id]=r.on_hand;});}catch(e){console.error('centre_stock dest',e);}
+  try{const{data,error}=await rpcAll('centre_stock',{p_loc:locId});if(!error&&data)data.forEach(r=>{tfDest.onhand[r.item_id]=r.on_hand;});}catch(e){console.error('centre_stock dest',e);}
   if(document.getElementById('ed')){edLines();sum();}
 }
 const destOH=(to,id)=>(tfDest.loc===to&&tfDest.onhand[id]!=null)?tfDest.onhand[id]:onHand(to,id);
@@ -5456,7 +5456,7 @@ function tfIssues(){
   return {over,low,excess};
 }
 let tfAlloc={to:null,m:{}};
-function tfAllocLoad(to){tfAlloc={to,m:{}};sb.rpc('cw_allocation').then(({data})=>{if(tfAlloc.to!==to)return;(data||[]).filter(r=>r.location_id===to).forEach(r=>{tfAlloc.m[r.item_id]=r;});if(document.getElementById('sum'))sum();}).catch(()=>{});}
+function tfAllocLoad(to){tfAlloc={to,m:{}};rpcAll('cw_allocation',null,['item_id','location_id']).then(({data})=>{if(tfAlloc.to!==to)return;(data||[]).filter(r=>r.location_id===to).forEach(r=>{tfAlloc.m[r.item_id]=r;});if(document.getElementById('sum'))sum();}).catch(()=>{});}
 function sum(){
   const from=document.getElementById('tf-from').value,to=(document.getElementById('tf-to')||{}).value,btn=document.getElementById('go');let val=0;tfExceed=false;let overN=0;
   const overL=[];dLines.forEach(l=>{if(!l.item)return;val+=l.qty*item(l.item).unit_cost;const av=(tfSrc.loc===from&&tfSrc.avail[l.item]!=null)?tfSrc.avail[l.item]:availAt(from,l.item);if(l.qty>av){overN++;overL.push(l);}});window._tfOver=overL;
@@ -5757,9 +5757,15 @@ let poLines=[],poUnit='pkt';
 /* ---- stock context for a centre: on hand · incoming (open POs + transfers on the way) · 6-month usage
    (Central Warehouse = every centre's usage). Migration 111; falls back to what's loaded in the app. ---- */
 const CTX={};
+/* LIST RPCs RETURN AT MOST 1,000 ROWS PER REQUEST (Supabase limit) — fetch them page by page so
+   nothing beyond the first 1,000 items is silently treated as 0 (e.g. warehouse SOH in the PO template) */
+async function rpcAll(fn,args,order){const out=[];const size=1000;
+  for(let from=0;from<200000;from+=size){let q=args?sb.rpc(fn,args):sb.rpc(fn);(order||['item_id']).forEach(c=>{q=q.order(c);});
+    const{data,error}=await q.range(from,from+size-1);if(error)return {data:out.length?out:null,error};(data||[]).forEach(r=>out.push(r));if(!data||data.length<size)break;}
+  return {data:out,error:null};}
 async function stockCtx(locId,force){if(!locId)return {};const c=CTX[locId];if(c&&!force&&Date.now()-c.at<120000)return c.map;
   const m={};let ok=false;
-  try{const{data,error}=await sb.rpc('stock_context',{p_loc:locId});if(!error&&data){data.forEach(r=>m[r.item_id]={oh:+r.on_hand||0,inc:+r.incoming||0,u6:+r.usage_6m||0});ok=true;}}catch(e){}
+  try{const{data,error}=await rpcAll('stock_context',{p_loc:locId});if(!error&&data){data.forEach(r=>m[r.item_id]={oh:+r.on_hand||0,inc:+r.incoming||0,u6:+r.usage_6m||0});ok=true;}}catch(e){}
   if(!ok){const hub=isHub(locId);
     Object.keys(S.stock||{}).forEach(k=>{const i=k.indexOf('__');if(k.slice(0,i)===locId)(m[k.slice(i+2)]=m[k.slice(i+2)]||{oh:0,inc:0,u6:0}).oh=+S.stock[k]||0;});
     Object.entries(S.win||{}).forEach(([k,w])=>{const i=k.indexOf('__');if(!hub&&k.slice(0,i)!==locId)return;const id=k.slice(i+2);(m[id]=m[id]||{oh:0,inc:0,u6:0}).u6+=(+w.u180||0);});
@@ -7375,7 +7381,7 @@ const CC_TABS=[['dead','Never sold · no stock','Not sold in the last 12 months 
   ['hidden','Hidden','Items already hidden from the app — restore if needed']];
 async function openCatalogueCleanup(){
   modal('Clean up catalogue','Find items that never sell and hide them from the app',`<div id="cc-body"><div class="card empty">${svg(I.catalog||I.box,30)}<div>Checking every item’s sales and stock…</div></div></div>`,`<button class="btn" data-close>Close</button><button class="btn" id="cc-csv">${svg(I.receipt,15)} Export this list</button><button class="btn" id="cc-dis" disabled title="Stop selling the ticked items at the centres you choose — in Square and in the app">Disable at centres…</button><button class="btn" id="cc-del" disabled style="color:var(--crit);border-color:var(--crit)">Delete from Square…</button><button class="btn primary" id="cc-go" disabled>Hide selected</button>`,'full form');
-  const{data,error}=await sb.rpc('catalogue_cleanup_candidates');
+  const{data,error}=await rpcAll('catalogue_cleanup_candidates');
   const body=document.getElementById('cc-body');if(!body)return;
   if(error){body.innerHTML=`<div class="banner warn">${svg(I.alert,17)}<div>Couldn’t load the clean-up list: ${esc(error.message||'')}. Run <b>51_team_removal_and_catalogue_range.sql</b> in Supabase.</div></div>`;return;}
   ccRows=data||[];ccSel=new Set();renderCleanup();
@@ -7705,7 +7711,7 @@ async function loadCatHub(force){
   const p=(catCentre&&!isHub(catCentre))?catCentre:null,key=p||'';
   if(!force&&catHub&&catHubFor===key&&Date.now()-catHubAt<300000)return false;
   if(catHubBusy)return false;catHubBusy=true;
-  try{const{data,error}=await sb.rpc('catalog_hub_view',{p_loc:p});
+  try{const{data,error}=await rpcAll('catalog_hub_view',{p_loc:p});
     if(error){if(!/catalog_hub_view|schema cache/i.test(error.message||''))console.warn('catalog_hub_view',error);catHub=false;return false;}
     catHub={};(data||[]).forEach(r=>{catHub[r.item_id]=r;});catHubFor=key;catHubAt=Date.now();return true;}
   finally{catHubBusy=false;}
