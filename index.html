@@ -30,7 +30,8 @@
 /* ---- App version: change on every release so you can see which copy a device is running ---- */
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
-const APP_VERSION='2026.12.12-5';
+const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
+const APP_VERSION='2026.12.12-6';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1957,7 +1958,7 @@ async function startApp(){
   try{await mfgCheckAccess();}catch(e){}
   // if scoped but no home centre set, warn
   // reopen the screen this tab was on before a refresh; start the Back history here
-  if(!HELPER){try{const r0=sessionStorage.getItem('nav.route');if(r0&&navItem(r0))route=r0;}catch(e){}}
+  if(!HELPER&&!DOC_FROM_URL){try{const r0=sessionStorage.getItem('nav.route');if(r0&&navItem(r0))route=r0;}catch(e){}}
   try{history.replaceState({route,idx:0},'',location.pathname);}catch(e){}
   try{await tfExclLoad();}catch(e){}   // non-stock categories, needed by catalogue / stock screens
   renderRoleChip(prof); renderNav(); renderSq(); renderView();
@@ -11826,8 +11827,8 @@ function openDocTab(code){code=String(code||'').trim().toUpperCase();if(!DOC_RE.
   const base=location.origin+location.pathname;const w=window.open(base+'?doc='+encodeURIComponent(code),'_blank');
   if(!w){toast('Your browser blocked the new tab — opening it here instead');openDoc(code);}}
 /* the new tab: open the reference once the app has loaded */
-function openDocFromUrl(){try{const p=new URLSearchParams(location.search);const c=p.get('doc');if(!c)return;
-    history.replaceState(history.state,'',location.pathname);document.title=c.toUpperCase()+' · '+document.title;
+function openDocFromUrl(){try{const c=DOC_FROM_URL;if(!c||openDocFromUrl._done)return;openDocFromUrl._done=1;
+    try{history.replaceState(history.state,'',location.pathname);}catch(_){}document.title=c.toUpperCase()+' · '+document.title;
     let tries=0;const go=()=>{if((S.transfers||[]).length||(S.orders||[]).length||tries>20){openDoc(c);return;}tries++;setTimeout(go,300);};setTimeout(go,200);}catch(e){}}
 /* turn every reference written in text (history, notes, logs…) into a link */
 const DOC_TOKEN=/\b(?:TR|PO|GRN|INV|CN|ST|CC|ADJ)-\d+\b/g;
