@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.13-3';
+const APP_VERSION='2026.12.13-4';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -4671,8 +4671,12 @@ async function mgStockRender(el){
   const R=mgRange();const ids=(repCentre?[repCentre]:visLocs()).filter(Boolean);const g=MG.gst?1.1:1;
   const units={};let monthly=[],err='';
   const args={p_from:R.a.toISOString(),p_to:R.b.toISOString(),p_locs:ids};
-  const[r1,r2]=await Promise.all([sb.rpc('item_sales_period',args),sb.rpc('margin_monthly',{...args,p_gst:MG.gst})].map(p=>Promise.resolve(p).catch(e=>({error:e}))));
-  if(r1.error)err=r1.error.message||String(r1.error);
+  const netS={};   // migration 143: actual Square sales per item & centre for the period { item: { centre: net $ } }
+  let[r1,r2]=await Promise.all([sb.rpc('item_sales_period2',args),sb.rpc('margin_monthly',{...args,p_gst:MG.gst})].map(p=>Promise.resolve(p).catch(e=>({error:e}))));
+  if(!r1.error){Object.entries(r1.data||{}).forEach(([k,v])=>{const per={},nt={};Object.entries(v||{}).forEach(([l,x])=>{per[l]=+(Array.isArray(x)?x[0]:x)||0;if(Array.isArray(x)&&x[1]!=null)nt[l]=+x[1]||0;});units[k]=per;netS[k]=nt;});r1={data:null,done:true};}
+  else{r1=await Promise.resolve(sb.rpc('item_sales_period',args)).catch(e=>({error:e}));}
+  if(r1.done){}
+  else if(r1.error)err=r1.error.message||String(r1.error);
   else if(Array.isArray(r1.data))r1.data.forEach(r=>{units[r.item_id]=+r.units||0;});                       // before migration 139
   else Object.entries(r1.data||{}).forEach(([k,v])=>{units[k]=(v&&typeof v==='object')?v:(+v||0);});   // { item: { centre: units } } (migration 140) or { item: units } (139)
   if(!r2.error)monthly=r2.data||[];
@@ -4686,7 +4690,8 @@ async function mgStockRender(el){
     const price=(+it.price||0)/g,cost=+it.unit_cost||0;const m=price>0?(price-cost)/price:null;
     const ul=units[it.id];const per=(ul&&typeof ul==='object')?ul:{};const u=(ul&&typeof ul==='object')?Object.values(ul).reduce((a,x)=>a+(+x||0),0):(+ul||0);
     const ia=apItem[it.id]&&apItem[it.id].q?apItem[it.id].n/apItem[it.id].q:null;
-    let rev=0;if(Object.keys(per).length)Object.entries(per).forEach(([l,x])=>{rev+=(+x||0)*(ap[l+'__'+it.id]??ia??price);});else rev=u*(ia??price);
+    const ns=netS[it.id]||{};
+    let rev=0;if(Object.keys(per).length)Object.entries(per).forEach(([l,x])=>{rev+=ns[l]!=null?ns[l]:(+x||0)*(ap[l+'__'+it.id]??ia??price);});else rev=u*(ia??price);
     const avg=u?rev/u:ia;const am=avg>0?(avg-cost)/avg:null;const gp=rev-u*cost;
     const oh=stockAt(it.id);return {it,price,cost,mpk:price-cost,m,avg,am,mm:am??m,u,rev,gp,rm:rev>0?gp/rev:null,oh,ohCost:oh*cost,ohRetail:oh*(avg||price)};})
     .filter(r=>r.price>0||r.u>0||r.oh>0);
