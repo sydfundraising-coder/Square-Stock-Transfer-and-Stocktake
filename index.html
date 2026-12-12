@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.13-2';
+const APP_VERSION='2026.12.13-3';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -4674,7 +4674,7 @@ async function mgStockRender(el){
   const[r1,r2]=await Promise.all([sb.rpc('item_sales_period',args),sb.rpc('margin_monthly',{...args,p_gst:MG.gst})].map(p=>Promise.resolve(p).catch(e=>({error:e}))));
   if(r1.error)err=r1.error.message||String(r1.error);
   else if(Array.isArray(r1.data))r1.data.forEach(r=>{units[r.item_id]=+r.units||0;});                       // before migration 139
-  else Object.entries(r1.data||{}).forEach(([k,v])=>{units[k]=+v||0;});
+  else Object.entries(r1.data||{}).forEach(([k,v])=>{units[k]=(v&&typeof v==='object')?v:(+v||0);});   // { item: { centre: units } } (migration 140) or { item: units } (139)
   if(!r2.error)monthly=r2.data||[];
   // actual average selling price per packet at each centre (last 12 months, after discounts, without GST)
   const ap={},apItem={};
