@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.13-1';
+const APP_VERSION='2026.12.13-2';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1836,7 +1836,7 @@ async function boot(){
 
 /* =================== SUPPLIER PURCHASE-ORDER PAGE (migration 128 + Edge Function po-supplier) ===================
    Opened from the private link in the PO email: …/?supplier=<key>. No sign-in. */
-const SP_ST=[['','— choose —'],['confirmed','Confirmed — supplying in full'],['partial','Part supply — some quantities differ'],['shipped','Shipped'],['cannot_supply','Can’t supply this order']];
+const SP_ST=[['','— choose —'],['acknowledged','Order received — acknowledged'],['confirmed','Confirmed — supplying in full'],['partial','Part supply — some quantities differ'],['shipped','Shipped'],['cannot_supply','Can’t supply this order']];
 async function supplierPortal(key){
   ['login','app'].forEach(id=>{const e=document.getElementById(id);if(e)e.hidden=true;});
   let root=document.getElementById('spPortal');if(!root){root=document.createElement('div');root.id='spPortal';document.body.appendChild(root);}
@@ -1855,10 +1855,52 @@ async function supplierPortal(key){
     if(error){let m=error.message||'Something went wrong';try{if(error.context&&typeof error.context.json==='function'){const j=await error.context.json();if(j&&j.error)m=j.error;}}catch(_){}throw new Error(m);}
     if(data&&data.error)throw new Error(data.error);return data;};
   let D;try{D=await call({action:'get'});}catch(e){root.innerHTML=`<div class="sp-card"><h2 style="margin:0 0 6px">Purchase order</h2><div class="banner warn">${svg(I.alert,17)}<div>${esc(e.message)}</div></div></div>`;return;}
-  const L=D.lines.map(l=>({...l,boxes:l.supplier_boxes!=null?l.supplier_boxes:'',ub:(l.use_by&&l.use_by.length?l.use_by.slice():['']),note:l.note||''}));
+  const L=D.lines.map(l=>({...l,boxes:l.supplier_boxes!=null?l.supplier_boxes:'',ub:(l.use_by&&l.use_by.length?l.use_by.slice():['']),note:l.note||'',price:l.price_pk==null?'':l.price_pk,missing:false}));
+  let XTRA=[];      // items in the supplier's sheet that aren't on the order — sent as requests on save
   const CUR=D.po.currency||'AUD';const cm=n=>n==null||n===''?'—':(CUR==='AUD'?money(+n):CUR+' '+(+n||0).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2}));
   const H={freight:D.po.freight_fx??'',insurance:D.po.insurance_fx??'',status:D.po.supplier_status||'',shipped_on:D.po.supplier_shipped_on||'',eta:D.po.supplier_eta||'',bol:D.po.bol_number||'',container:D.po.container_number||'',invoice_no:D.po.supplier_invoice_no||'',note:D.po.supplier_note||''};
   const ro=!!(D.po.closed||D.po.locked);const dis=ro?' disabled':'';
+  const spLinePayload=l=>({id:l.id,boxes:l.boxes===''?null:+l.boxes,use_by:l.ub.filter(Boolean),note:l.note,price:l.price===''?null:+l.price});
+  /* read the supplier's Excel: product code / barcode, boxes (or packets), price per packet, best-before */
+  const spImportSheet=async file=>{if(!window.XLSX)throw new Error('spreadsheet reader still loading — try again in a moment');
+    const wb=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:false});const ws=wb.Sheets[wb.SheetNames[0]];const rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''});
+    const norm=x=>String(x||'').toLowerCase().replace(/\(.*?\)/g,'').replace(/[^a-z]/g,'');
+    const find=(h,names)=>h.findIndex(x=>names.includes(x));
+    let hi=-1,H2=[];for(let r=0;r<Math.min(rows.length,40);r++){const h=rows[r].map(norm);if(find(h,['productcode','itemcode','code','sku','stockcode','articlecode','barcode','ean','upc','gtin'])>=0&&find(h,['boxes','boxessending','noofboxes','cartons','ctns','cases','qtyboxes','quantityboxes','packets','pkts','qty','quantity','units','pcs','sendingboxes'])>=0){hi=r;H2=h;break;}}
+    if(hi<0)throw new Error('no heading row with a product code and a quantity column was found');
+    const ci=find(H2,['productcode','itemcode','code','sku','stockcode','articlecode']),bi=find(H2,['barcode','ean','upc','gtin']),ni=find(H2,['productname','itemname','name','description','product','item','itemdescription']);
+    const xi=find(H2,['boxessending','sendingboxes','boxes','noofboxes','cartons','ctns','cases','qtyboxes','quantityboxes']),pi=find(H2,['packets','pkts','units','pcs','qty','quantity']);
+    const ri=find(H2,['priceperpacket','pricepacket','pricepkt','priceperpkt','unitprice','price','rate','unitrate','priceperunit']);
+    const di=find(H2,['bestbefore','bestbeforedate','bbd','bb','expiry','expirydate','exp','expdate','useby','usebydate','bestbeforedates']);
+    const toISO=v=>{if(v===''||v==null)return '';if(typeof v==='number'){const d=XLSX.SSF.parse_date_code(v);return d?`${d.y}-${String(d.m).padStart(2,'0')}-${String(d.d).padStart(2,'0')}`:'';}
+      const t=String(v).trim();let m=t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);if(m)return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+      m=t.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/);if(m){const y=m[3].length===2?'20'+m[3]:m[3];return `${y}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;}
+      const d=new Date(t);return isNaN(d)?'':d.toISOString().slice(0,10);};
+    const dates=v=>typeof v==='number'?[toISO(v)].filter(Boolean):String(v||'').split(/[,;\n]+/).map(toISO).filter(Boolean);
+    const num=v=>{if(v===''||v==null)return null;const n=+String(v).replace(/[^0-9.\-]/g,'');return isFinite(n)?n:null;};
+    const bySku={},byBar={};L.forEach((l,i)=>{if(l.sku)bySku[String(l.sku).trim().toLowerCase()]=i;if(l.barcode)byBar[String(l.barcode).trim().toLowerCase()]=i;});
+    const seen=new Set();const extra=[];let matched=0;
+    for(let r=hi+1;r<rows.length;r++){const row=rows[r];const code=ci>=0?String(row[ci]||'').trim():'',bar=bi>=0?String(row[bi]||'').trim():'',name=ni>=0?String(row[ni]||'').trim():'';
+      const txt=row.join(' ').toLowerCase();
+      if(!code&&!bar){ // freight / insurance lines in the supplier's sheet
+        const vals=row.map(num).filter(v=>v!=null&&v>0);if(vals.length&&/freight/.test(txt))H.freight=vals[vals.length-1];else if(vals.length&&/insurance/.test(txt))H.insurance=vals[vals.length-1];continue;}
+      const ix=bySku[code.toLowerCase()]??byBar[bar.toLowerCase()]??(code?byBar[code.toLowerCase()]:undefined);
+      let bx=xi>=0?num(row[xi]):null;const pk=pi>=0&&xi<0?num(row[pi]):null;const pr=ri>=0?num(row[ri]):null;const bb=di>=0?dates(row[di]):[];
+      if(ix===undefined){if((bx||pk||0)>0)extra.push({sku:code,barcode:bar,name,boxes:bx,packets:pk,price:pr,use_by:bb});continue;}
+      const l=L[ix];seen.add(ix);matched++;
+      if(bx==null&&pk!=null)bx=l.ppc?Math.round(pk/l.ppc*100)/100:pk;
+      if(bx!=null)l.boxes=bx;if(pr!=null)l.price=pr;if(bb.length)l.ub=bb;l.missing=false;}
+    const missing=L.filter((l,i)=>!seen.has(i));missing.forEach(l=>{l.missing=true;});
+    XTRA=extra;if(L.some(l=>l.boxes!==''&&+l.boxes<+l.qty_boxes)&&(!H.status||H.status==='confirmed'||H.status==='acknowledged'))H.status='partial';
+    draw();
+    const xl=extra.length?`<div style="margin-top:12px;padding:10px;border-left:4px solid #6d28d9;background:#f5f3ff"><b>${extra.length} item${extra.length===1?' is':'s are'} in your sheet but not on our order</b> — they <b>cannot be sent unless ${esc(D.company.name)} accepts them</b>. They’ll be sent to us as a request when you save:<ul style="margin:6px 0 0 18px">${extra.map(e=>`<li>${esc(e.sku||e.barcode)} ${esc(e.name)}${e.boxes!=null?' — '+e.boxes+' boxes':e.packets!=null?' — '+e.packets+' packets':''}</li>`).join('')}</ul></div>`:'';
+    if(missing.length){stackConfirm('Check your sheet',file.name,`<div class="banner warn" style="margin-bottom:8px">${svg(I.alert,17)}<div><b>${missing.length} item${missing.length===1?'':'s'} on our order ${missing.length===1?'is':'are'} not in your sheet</b> (shown in red). Are you <b>not sending</b> ${missing.length===1?'it':'them'}?</div></div>
+        <ul style="margin:0 0 0 18px">${missing.map(l=>`<li>${esc(l.sku)} ${esc(l.name)} — ordered ${l.qty_boxes} boxes</li>`).join('')}</ul>${xl}
+        <div class="hint" style="margin-top:8px">${matched} line${matched===1?'':'s'} updated from your sheet. Check everything, then press <b>Save &amp; send</b>.</div>`,
+        {okLabel:'Yes — not sending these (0 boxes)',cancelLabel:'No — I’ll enter them',onOk:()=>{missing.forEach(l=>{l.boxes=0;});if(!H.status||H.status==='confirmed'||H.status==='acknowledged')H.status='partial';draw();}});}
+    else if(extra.length)stackConfirm('Items not on our order',file.name,xl+`<div class="hint" style="margin-top:8px">${matched} line${matched===1?'':'s'} updated from your sheet. Check everything, then press <b>Save &amp; send</b>.</div>`,{okLabel:'OK',okOnly:true});
+    else toast(matched+' line'+(matched===1?'':'s')+' updated from your sheet — check, then Save & send');};
+  window._spImport=spImportSheet;
   const draw=()=>{
     const tb=L.reduce((a,l)=>a+(+l.qty_boxes||0),0),sb2=L.reduce((a,l)=>a+(l.boxes===''?0:+l.boxes||0),0);
     const nd=L.filter(l=>l.boxes!==''&&+l.boxes!==+l.qty_boxes).length;
@@ -1880,16 +1922,22 @@ async function supplierPortal(key){
         <div><label>Insurance (${esc(CUR)})</label><input type="number" min="0" step="0.01" id="sp-ins" value="${esc(H.insurance)}"${dis}></div></div>
         <div style="margin-top:12px"><label>Note to ${esc(D.company.name)}</label><textarea id="sp-note" rows="2" maxlength="2000"${dis}>${esc(H.note)}</textarea></div></div>
       ${!ro&&H.status==='partial'?`<div class="banner warn" style="margin-bottom:12px">${svg(I.alert,17)}<div><b>Part supply:</b> for every item you can’t send in full, enter the boxes you <b>are</b> sending — or click <b>Can’t supply</b> if none. Click <b>Full</b> for items sent as ordered. Add a note on the line to explain (e.g. out of stock, pack size changed).</div></div>`:''}
-      <div class="sp-card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><h3 style="margin:0">Items</h3><div class="spacer" style="flex:1"></div>
+      ${!ro&&!D.po.supplier_status?`<div class="banner info" style="margin-bottom:12px;align-items:center">${svg(I.check,17)}<div style="flex:1"><b>Please acknowledge that you have received this purchase order.</b></div><button type="button" class="btn primary" id="sp-ack">Acknowledge receipt</button></div>`:''}
+      ${(XTRA.length||(D.extras||[]).length)?`<div class="sp-card" style="border-left:4px solid #6d28d9"><h3 style="margin:0 0 6px">Items not on our order</h3><div class="hint" style="margin-bottom:8px">These items <b>cannot be sent unless ${esc(D.company.name)} accepts them</b>. We’ll let you know — an accepted item is added to the order.</div>
+        <div style="overflow:auto"><table><thead><tr><th>Code</th><th>Item</th><th class="num">Boxes</th><th class="num">Price / pkt</th><th>Status</th></tr></thead><tbody>
+        ${(D.extras||[]).map(e=>`<tr><td style="font-family:monospace;font-size:12px">${esc(e.sku||e.barcode||'')}</td><td>${esc(e.name||'')}</td><td class="num">${e.boxes??(e.packets!=null?e.packets+' pkts':'—')}</td><td class="num">${e.price_fx!=null?cm(e.price_fx):'—'}</td><td>${e.status==='accepted'?'<b style="color:var(--good)">Accepted — on the order</b>':e.status==='declined'?'<b style="color:#b42318">Declined — please don’t send</b>'+(e.decision_note?' · '+esc(e.decision_note):''):'<b style="color:#6d28d9">Waiting for approval — don’t send yet</b>'}</td></tr>`).join('')}
+        ${XTRA.map(e=>`<tr><td style="font-family:monospace;font-size:12px">${esc(e.sku||e.barcode||'')}</td><td>${esc(e.name||'')}</td><td class="num">${e.boxes??(e.packets!=null?e.packets+' pkts':'—')}</td><td class="num">${e.price!=null?cm(e.price):'—'}</td><td><b style="color:#6d28d9">Will be sent for approval when you save</b></td></tr>`).join('')}
+        </tbody></table></div></div>`:''}
+      <div class="sp-card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><h3 style="margin:0">Items</h3>${ro?'':`<button type="button" class="btn sm primary" id="sp-xl" title="Upload your Excel sheet (our order sheet filled in, or your invoice / packing list) to fill in boxes, prices and best-before dates">${svg(I.box,14)} Upload your sheet (Excel)</button><input type="file" id="sp-xlf" accept=".xlsx,.xls,.csv" hidden>`}<div class="spacer" style="flex:1"></div>
         ${ro?'':`<button type="button" class="btn sm" id="sp-all">Sending everything as ordered</button><span style="font-size:12px;color:var(--muted)">One best-before for all:</span><input type="date" id="sp-allbb" style="width:160px"><button type="button" class="btn sm" id="sp-allbbgo">Apply</button>`}</div>
         <div style="overflow:auto"><table><thead><tr><th>Code</th><th>Item</th><th class="num">Per box</th><th class="num">Price / pkt (${esc(CUR)})</th><th class="num">Ordered (boxes)</th><th class="num" style="width:130px">Sending (boxes)</th><th style="min-width:170px">Best-before date(s)</th><th class="sp-hide-m">Note</th></tr></thead><tbody>
-        ${L.map((l,i)=>{const diff=l.boxes!==''&&+l.boxes!==+l.qty_boxes;return `<tr class="${diff?'diff':''}"><td style="font-family:monospace;font-size:12px">${esc(l.sku)}${l.barcode?`<div style="color:var(--faint)">${esc(l.barcode)}</div>`:''}</td><td>${esc(l.name)}${l.category?`<div style="font-size:11px;color:var(--faint)">${esc(l.category)}</div>`:''}</td>
-          <td class="num">${l.ppc||'—'}</td><td class="num">${l.price_pk==null?'—':cm(l.price_pk)}</td><td class="num"><b>${l.qty_boxes}</b></td>
+        ${L.map((l,i)=>{const diff=l.boxes!==''&&+l.boxes!==+l.qty_boxes;return `<tr class="${diff?'diff':''}"${l.missing?' style="background:rgba(220,38,38,.12)"':''}><td style="font-family:monospace;font-size:12px">${esc(l.sku)}${l.barcode?`<div style="color:var(--faint)">${esc(l.barcode)}</div>`:''}</td><td>${esc(l.name)}${l.category?`<div style="font-size:11px;color:var(--faint)">${esc(l.category)}</div>`:''}${l.missing?'<div style="font-size:11px;color:#b42318;font-weight:700">Not in your sheet — short supplied?</div>':''}</td>
+          <td class="num">${l.ppc||'—'}</td><td class="num">${ro?(l.price===''?'—':cm(l.price)):`<input type="number" min="0" step="0.01" data-spp="${i}" value="${esc(l.price)}" style="text-align:right;width:100px">`}${l.ordered_price!=null&&+l.ordered_price!==+l.price?`<div style="font-size:10.5px;color:#b45309">was ${cm(l.ordered_price)}</div>`:''}</td><td class="num"><b>${l.qty_boxes}</b></td>
           <td><input type="number" min="0" step="1" data-spb="${i}" value="${l.boxes}" placeholder="${l.qty_boxes}" style="text-align:right"${dis}>${!ro&&H.status==='partial'?`<div style="display:flex;gap:4px;margin-top:3px"><button type="button" class="btn sm" data-spfull="${i}" style="padding:0 6px;font-size:11px">Full</button><button type="button" class="btn sm" data-spnone="${i}" style="padding:0 6px;font-size:11px;color:#b42318;border-color:#b42318">Can’t supply</button></div>`:''}${diff?`<div style="font-size:11px;color:#c2410c;font-weight:700;margin-top:2px">${+l.boxes<+l.qty_boxes?'short '+(Math.round((l.qty_boxes-l.boxes)*100)/100):'extra '+(Math.round((l.boxes-l.qty_boxes)*100)/100)}</div>`:''}</td>
           <td>${l.ub.map((d,k)=>`<div style="display:flex;gap:4px;margin-bottom:4px"><input type="date" data-spd="${i}:${k}" value="${esc(d)}"${dis}>${!ro&&l.ub.length>1?`<button type="button" class="btn sm" data-spdx="${i}:${k}" title="Remove">✕</button>`:''}</div>`).join('')}${ro?'':`<button type="button" class="btn sm" data-spda="${i}" style="padding:1px 8px">+ date</button>`}</td>
           <td class="sp-hide-m"><input data-spn="${i}" value="${esc(l.note)}" maxlength="500"${dis}></td></tr>`;}).join('')}
         </tbody><tfoot><tr><td colspan="4" style="text-align:right;font-weight:800">Total</td><td class="num"><b>${Math.round(tb*100)/100}</b></td><td class="num"><b>${Math.round(sb2*100)/100}</b></td><td colspan="2">${nd?`<b style="color:#c2410c">${nd} line${nd===1?'':'s'} differ from the order</b>`:''}</td></tr>
-        ${(()=>{const goods=L.reduce((a,l)=>a+(l.price_pk==null?0:+l.price_pk*((l.boxes===''?+l.qty_boxes:+l.boxes||0)*(l.ppc||1))),0);if(!goods)return '';const fr=+H.freight||0,ins=+H.insurance||0;
+        ${(()=>{const goods=L.reduce((a,l)=>a+(l.price===''?0:+l.price*((l.boxes===''?+l.qty_boxes:+l.boxes||0)*(l.ppc||1))),0);if(!goods)return '';const fr=+H.freight||0,ins=+H.insurance||0;
           return `<tr><td colspan="9" style="text-align:right;font-size:13px">Goods (sending) <b>${cm(goods)}</b> · Freight <b>${cm(fr)}</b> · Insurance <b>${cm(ins)}</b> · <span style="font-size:14px">Invoice total <b>${cm(goods+fr+ins)}</b></span></td></tr>`;})()}
         </tfoot></table></div></div>
       <div class="sp-card" id="sp-docs"><h3 style="margin:0 0 8px">Export documents</h3>
@@ -1905,6 +1953,9 @@ async function supplierPortal(key){
     root.querySelectorAll('[data-spn]').forEach(e=>e.oninput=()=>{L[+e.dataset.spn].note=e.value;});
     root.querySelectorAll('[data-spda]').forEach(b=>b.onclick=()=>{keepH();L[+b.dataset.spda].ub.push('');draw();});
     root.querySelectorAll('[data-spnone]').forEach(b=>b.onclick=()=>{keepH();L[+b.dataset.spnone].boxes=0;draw();});
+    root.querySelectorAll('[data-spp]').forEach(e=>{e.oninput=()=>{L[+e.dataset.spp].price=e.value;};e.onchange=()=>{keepH();draw();};});
+    {const ak=g('sp-ack');if(ak)ak.onclick=async()=>{keepH();H.status='acknowledged';ak.disabled=true;try{const r=await call({action:'save',header:H,lines:L.map(spLinePayload)});D.po=r.po;if(r.extras)D.extras=r.extras;toast('Thank you — receipt acknowledged');draw();}catch(e){ak.disabled=false;toast(e.message,true);}};}
+    {const xb=g('sp-xl'),xf=g('sp-xlf');if(xb&&xf){xb.onclick=()=>xf.click();xf.onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;keepH();try{await spImportSheet(f);}catch(err){toast('Couldn’t read that file: '+(err.message||err),true);}};}}
     root.querySelectorAll('[data-spfull]').forEach(b=>b.onclick=()=>{keepH();L[+b.dataset.spfull].boxes=L[+b.dataset.spfull].qty_boxes;draw();});
     {const ss=g('sp-st');if(ss)ss.addEventListener('change',()=>{keepH();draw();});}
     root.querySelectorAll('[data-spdx]').forEach(b=>b.onclick=()=>{keepH();const[i,k]=b.dataset.spdx.split(':');L[+i].ub.splice(+k,1);draw();});
@@ -1919,10 +1970,11 @@ async function supplierPortal(key){
       else{const m=g('sp-dmsg');if(m)m.textContent='';}};}
     root.querySelectorAll('[data-spdocx]').forEach(b=>b.onclick=async()=>{if(!confirm('Remove this document?'))return;keepH();try{await call({action:'doc_delete',id:b.dataset.spdocx});const r=await call({action:'get'});D.docs=r.docs||[];draw();toast('Removed');}catch(e){toast(e.message,true);}});
     {const sv=g('sp-save');if(sv)sv.onclick=async()=>{keepH();
-      const lines=L.map(l=>({id:l.id,boxes:l.boxes===''?null:+l.boxes,use_by:l.ub.filter(Boolean),note:l.note}));
+      const lines=L.map(spLinePayload);
+      if(L.some(l=>l.missing&&l.boxes==='')){const m=L.filter(l=>l.missing&&l.boxes==='');toast(m.length+' item(s) weren’t in your sheet — enter the boxes you are sending (0 if none) for the red lines',true);return;}
       if(H.status==='shipped'&&!H.shipped_on)return toast('Enter the shipped date',true);
       const doSave=async()=>{sv.disabled=true;g('sp-msg').textContent='Saving…';
-        try{const r=await call({action:'save',header:H,lines});
+        try{const r=await call({action:'save',header:H,lines,extra:XTRA});XTRA=[];if(r.extras)D.extras=r.extras;L.forEach(l=>{l.missing=false;});
           if(r.unchanged){g('sp-msg').textContent='Nothing changed since your last save.';}
           else{D.po=r.po;if(r.docs)D.docs=r.docs;if(D.po.locked){draw();toast('Saved — the order is now marked Shipped and locked. Thank you');return;}g('sp-msg').innerHTML=`<b style="color:var(--good)">Saved ✓</b> — ${esc(D.company.name)} has been told${r.discrepancies?` (${r.discrepancies} line${r.discrepancies===1?'':'s'} differ from the order)`:''}.`;toast('Saved — thank you');}
         }catch(e){g('sp-msg').textContent='';toast(e.message,true);}finally{const b=g('sp-save');if(b)b.disabled=false;}};
@@ -5832,7 +5884,7 @@ function openPoUseBy(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
 }
 
 /* supplier's updates on a purchase order (migration 128) */
-const SPST={confirmed:['Confirmed','p-done'],partial:['Part supply','p-req'],shipped:['Shipped','p-transit'],cannot_supply:['Can’t supply','p-cancel']};
+const SPST={acknowledged:['Order acknowledged','p-req'],confirmed:['Confirmed','p-done'],partial:['Part supply','p-req'],shipped:['Shipped','p-transit'],cannot_supply:['Can’t supply','p-cancel']};
 const spPill=s=>s&&SPST[s]?`<span class="pill ${SPST[s][1]}">${SPST[s][0]}</span>`:'<span style="color:var(--faint)">Not confirmed yet</span>';
 const poSupNew=o=>!!(o&&o.supplier_updated_at&&(!o.supplier_seen_at||o.supplier_seen_at<o.supplier_updated_at));
 function poSupplierUpdatesCount(){return (S.orders||[]).filter(o=>poMine(o.location_id)&&poSupNew(o)&&!['received','cancelled'].includes(o.status)).length;}
@@ -5849,6 +5901,9 @@ function poSupplierPanel(o){if(!('supplier_token' in o))return '';const L=(o.lin
       ${[['Shipped',fmtDate(o.supplier_shipped_on)],['Estimated arrival',fmtDate(o.supplier_eta)],['BOL number',o.bol_number||'—'],['Container',o.container_number||'—'],['Supplier invoice',o.supplier_invoice_no||'—']].map(([k,v])=>`<div><div style="font-size:11px;color:var(--muted)">${k}</div><b>${esc(v||'—')}</b></div>`).join('')}</div>
       ${o.supplier_note?`<div style="margin-top:8px;font-size:13px;white-space:pre-line"><span style="color:var(--muted)">Supplier note:</span> ${esc(o.supplier_note)}</div>`:''}
       ${L.some(l=>l.ordered_qty!=null&&+l.ordered_qty!==+l.qty)?`<div class="banner info" style="margin-top:10px">${svg(I.info,16)}<div>Shipped by the supplier — the PO quantities now show what is being sent. The original quantities are kept for the short-supply report (Reports → Purchases).</div></div>`:''}
+      ${(()=>{const pv=L.filter(l=>l.ordered_price_fx!=null&&l.unit_cost_fx!=null&&Math.abs(+l.ordered_price_fx-+l.unit_cost_fx)>0.00005);if(!pv.length)return '';const cur=poCurOf(o);const eff=pv.reduce((a,l)=>a+(+l.unit_cost_fx-+l.ordered_price_fx)*(+l.qty||0),0);
+        return `<div class="banner warn" style="margin-top:10px">${svg(I.cost,16)}<div><b>Supplier changed the price on ${pv.length} item${pv.length===1?'':'s'}</b> (effect on order ${eff>0?'+':''}${fxMoney(eff,cur)}): ${pv.slice(0,8).map(l=>`${esc(item(l.item_id).name)} ${fxMoney(+l.ordered_price_fx,cur)} → <b>${fxMoney(+l.unit_cost_fx,cur)}</b>`).join('; ')}${pv.length>8?'…':''}</div></div>`;})()}
+      <div id="po-extras-${o.id}"></div>
       ${dl.length?`<div class="banner warn" style="margin-top:10px">${svg(I.alert,16)}<div><b>${dl.length} discrepanc${dl.length===1?'y':'ies'}</b>: ${dl.slice(0,8).map(l=>{const it=item(l.item_id);return `${esc(it.name)} — ordered ${bx(poOrdQ(l),it)}, sending <b>${bx(l.supplier_qty,it)}</b>`;}).join('; ')}${dl.length>8?'…':''}</div></div>`:''}
       <details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px;font-weight:600">Supplier’s lines &amp; activity</summary>
         <div class="tablewrap" style="margin-top:6px"><table style="min-width:0"><thead><tr><th>Item</th><th class="num">Ordered (bx)</th><th class="num">Sending (bx)</th><th>Best-before</th><th>Note</th></tr></thead><tbody>${L.map(l=>{const it=item(l.item_id);const d=l.supplier_qty!=null&&+l.supplier_qty!==poOrdQ(l);return `<tr${d?' style="background:var(--warn-soft,#fff6e5)"':''}><td>${esc(it.name)}</td><td class="num tnum">${bx(poOrdQ(l),it)}</td><td class="num tnum">${l.supplier_qty==null?'—':`<b>${bx(l.supplier_qty,it)}</b>`}</td><td style="font-size:12px">${(l.supplier_use_by||[]).map(x=>fmtDate(x)).join(', ')||'—'}</td><td style="font-size:12px">${esc(l.supplier_line_note||'')}</td></tr>`;}).join('')}</tbody></table></div>
@@ -5881,6 +5936,19 @@ async function poDocsLoad(o){const box=document.getElementById('po-docs-'+o.id);
     ${D.length?`<div class="tablewrap" style="margin-top:8px"><table style="min-width:0"><thead><tr><th>Document</th><th>File</th><th>Uploaded</th><th></th></tr></thead><tbody>${D.map(d=>`<tr><td><b>${esc(PODOC_KIND[d.kind]||d.kind)}</b></td><td style="font-size:12.5px">${esc(d.file_name)}${d.size_bytes?` <span style="color:var(--faint)">${Math.round(d.size_bytes/1024)} KB</span>`:''}</td><td style="font-size:12px">${fmtDT(d.uploaded_at)} · ${d.uploaded_by==='staff'?'us':'supplier'}</td><td><button class="btn sm" data-podoc="${esc(d.path)}">Open</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="hint" style="margin-top:6px">The supplier hasn’t uploaded any documents yet — they upload them on their order page (BOL, commercial invoice, packing list…).</div>'}`;
   box.querySelectorAll('[data-podoc]').forEach(b=>b.onclick=async()=>{const w=window.open('','_blank');const{data:u,error:e}=await sb.storage.from('po-docs').createSignedUrl(b.dataset.podoc,600);
     if(e||!u){if(w)w.close();return toast((e&&e.message)||'Couldn’t open the document',true);}if(w)w.location=u.signedUrl;else location.href=u.signedUrl;});}
+
+/* items the supplier asked to add (migration 142): accept adds them to the order */
+async function poExtrasLoad(o){const box=document.getElementById('po-extras-'+o.id);if(!box)return;
+  const{data,error}=await sb.from('po_extra_requests').select('*').eq('po_id',o.id).order('requested_at');if(error||!(data||[]).length){box.innerHTML='';return;}
+  const can=(natX('po.approve')||(ME&&o.created_by===ME.id))&&['placed','shipped'].includes(o.status);const cur=poCurOf(o);
+  box.innerHTML=`<div class="banner info" style="margin-top:10px;display:block"><b>${svg(I.plus,15)} Supplier asked to send items that aren’t on the order</b> — they can’t be sent unless accepted.
+    <div class="tablewrap" style="margin-top:6px"><table style="min-width:0"><thead><tr><th>Item</th><th class="num">Boxes</th><th class="num">Price / pkt</th><th>Status</th><th></th></tr></thead><tbody>${data.map(r=>{const it=r.item_id?item(r.item_id):null;return `<tr><td>${esc(r.sku||r.barcode||'')} ${esc(r.name||'')}${it&&it.id?`<div style="font-size:11px;color:var(--muted)">→ ${esc(it.name)}</div>`:'<div style="font-size:11px;color:var(--warn)">not in the catalogue</div>'}</td><td class="num tnum">${r.boxes??(r.packets!=null?r.packets+' pkts':'—')}</td><td class="num tnum">${r.price_fx!=null?fxMoney(r.price_fx,cur):'—'}</td><td>${r.status==='pending'?'<span class="pill p-req">Waiting</span>':r.status==='accepted'?'<span class="pill p-done">Accepted</span>':'<span class="pill p-cancel">Declined</span>'}</td><td style="white-space:nowrap">${r.status==='pending'&&can?`<button class="btn sm primary" data-pxa="${r.id}">Accept</button> <button class="btn sm" data-pxd="${r.id}">Decline</button>`:''}</td></tr>`;}).join('')}</tbody></table></div></div>`;
+  box.querySelectorAll('[data-pxa]').forEach(b=>b.onclick=()=>{const r=data.find(x=>x.id===b.dataset.pxa);
+    stackConfirm('Accept extra item',o.code,`<div>Add <b>${esc(r.name||r.sku||'')}</b> to the order${r.boxes!=null?' — '+r.boxes+' boxes':''}${r.price_fx!=null?' at '+fxMoney(r.price_fx,cur)+' per packet':''}? The supplier is emailed the amended order.</div>${r.item_id?'':`<div class="field" style="margin-top:10px"><label>Which catalogue item is it? (product code)</label><input id="pxa-code" placeholder="e.g. 99990062"></div>`}`,
+      {okLabel:'Accept & add to order',onOk:()=>{let id=r.item_id;if(!id){const c=((document.getElementById('pxa-code')||{}).value||'').trim().toLowerCase();const it=(S.allItems||S.items).find(i=>String(i.sku||'').toLowerCase()===c||String(i.barcode||'').toLowerCase()===c);if(!it){toast('No catalogue item with that code',true);return false;}id=it.id;}
+        (async()=>{const{error}=await sb.rpc('po_extra_decide',{p_id:r.id,p_accept:true,p_item:id,p_note:null});if(error)return toast(error.message,true);toast('Added to the order');await refreshOps([]);openOrder(o.id);})();}});});
+  box.querySelectorAll('[data-pxd]').forEach(b=>b.onclick=()=>{stackConfirm('Decline extra item',o.code,`<div class="field" style="margin:0"><label>Reason (the supplier sees this)</label><input id="pxd-n" placeholder="e.g. not needed this time"></div>`,
+    {okLabel:'Decline',danger:true,onOk:()=>{const n=(document.getElementById('pxd-n')||{}).value||'';(async()=>{const{error}=await sb.rpc('po_extra_decide',{p_id:b.dataset.pxd,p_accept:false,p_item:null,p_note:n});if(error)return toast(error.message,true);toast('Declined');poExtrasLoad(o);})();}});});}
 function openOrder(id){
   if((!S.batches||!S.bins2)&&!window._ooLoaded){window._ooLoaded=true;Promise.all([S.batches?null:loadBatches(),S.bins2?null:loadBins()]).then(()=>openOrder(id)).catch(()=>{});return;}
   const o=S.orders.find(x=>x.id===id);if(!o)return;
@@ -5917,7 +5985,7 @@ function openOrder(id){
       :(apprOn&&o.approved_at?`<div class="banner info" style="margin-bottom:12px">${svg(I.check,17)}<div>Approved by ${esc(pname(o.approved_by))} on ${fmtDT(o.approved_at)}${o.approval_note?' — '+esc(o.approval_note):''}.</div></div>`:''))
     +(o.emailed_at?`<div class="banner info" style="margin-bottom:12px">${svg(I.order,17)}<div>Emailed to the supplier ${fmtDT(o.emailed_at)}${o.emailed_to?' ('+esc(o.emailed_to)+')':''}.</div></div>`:'');
   slideover(o.code,supplier(o.supplier_id).name+' → '+loc(o.location_id).code,sent+poSupplierPanel(o)+poDocsPanel(o)+poCostPanel(o)+body,share+act);
-  poSupplierWire(o);poDocsLoad(o);
+  poSupplierWire(o);poDocsLoad(o);poExtrasLoad(o);
   document.querySelectorAll(`[data-ocost="${o.id}"]`).forEach(b=>b.onclick=()=>poCostDialog(o));
   document.querySelectorAll('[data-osetloc]').forEach(b=>b.onclick=()=>openSetLocation(b.dataset.osetloc));
   {const bl=document.getElementById('o-setlocs');if(bl)bl.onclick=()=>poSetLocations(o);}
