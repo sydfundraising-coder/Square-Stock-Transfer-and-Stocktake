@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.13-4';
+const APP_VERSION='2026.12.13-5';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -4673,13 +4673,20 @@ async function mgStockRender(el){
   const args={p_from:R.a.toISOString(),p_to:R.b.toISOString(),p_locs:ids};
   const netS={};   // migration 143: actual Square sales per item & centre for the period { item: { centre: net $ } }
   let[r1,r2]=await Promise.all([sb.rpc('item_sales_period2',args),sb.rpc('margin_monthly',{...args,p_gst:MG.gst})].map(p=>Promise.resolve(p).catch(e=>({error:e}))));
-  if(!r1.error){Object.entries(r1.data||{}).forEach(([k,v])=>{const per={},nt={};Object.entries(v||{}).forEach(([l,x])=>{per[l]=+(Array.isArray(x)?x[0]:x)||0;if(Array.isArray(x)&&x[1]!=null)nt[l]=+x[1]||0;});units[k]=per;netS[k]=nt;});r1={data:null,done:true};}
+  const unp={};   // units with no known actual price → valued at the centre's average / Square price
+  if(!r1.error){Object.entries(r1.data||{}).forEach(([k,v])=>{const per={},nt={},up={};Object.entries(v||{}).forEach(([l,x])=>{const a=Array.isArray(x)?x:[x];const u=+a[0]||0;per[l]=u;
+      const n=a[1]!=null?+a[1]||0:0;let nu=a.length>2?(+a[2]||0):(a[1]==null||(n===0&&u>0)?u:0);   // 143 returned [u,net] with 0 for unknown prices
+      nt[l]=n;up[l]=nu;});units[k]=per;netS[k]=nt;unp[k]=up;});r1={data:null,done:true};}
   else{r1=await Promise.resolve(sb.rpc('item_sales_period',args)).catch(e=>({error:e}));}
   if(r1.done){}
   else if(r1.error)err=r1.error.message||String(r1.error);
   else if(Array.isArray(r1.data))r1.data.forEach(r=>{units[r.item_id]=+r.units||0;});                       // before migration 139
   else Object.entries(r1.data||{}).forEach(([k,v])=>{units[k]=(v&&typeof v==='object')?v:(+v||0);});   // { item: { centre: units } } (migration 140) or { item: units } (139)
   if(!r2.error)monthly=r2.data||[];
+  let note='';try{const{data:st,error:se}=await sb.rpc('item_sales_monthly_status',{p_locs:ids});
+    if(!se&&st){const fm=st.first_month?new Date(st.first_month+'T00:00:00'):null;
+      if(!+st.rows)note='Square monthly sales are not loaded yet, so sales are estimated from item history × average selling price. Go to <b>Square sync → Update sales data</b> to load actual takings (redeploy the <b>square-sales</b> function first).';
+      else if(fm&&R.a<fm)note=`Actual Square takings are loaded from <b>${fmtDate(fm)}</b>. Earlier days are estimated from item history × average selling price.`;}}catch(e){}
   // actual average selling price per packet at each centre (last 12 months, after discounts, without GST)
   const ap={},apItem={};
   try{for(let from=0;;from+=1000){let q=sb.from('item_sales_12m').select('location_id,item_id,qty,revenue,net_revenue').in('location_id',ids).range(from,from+999);let{data,error}=await q;
@@ -4691,7 +4698,8 @@ async function mgStockRender(el){
     const ul=units[it.id];const per=(ul&&typeof ul==='object')?ul:{};const u=(ul&&typeof ul==='object')?Object.values(ul).reduce((a,x)=>a+(+x||0),0):(+ul||0);
     const ia=apItem[it.id]&&apItem[it.id].q?apItem[it.id].n/apItem[it.id].q:null;
     const ns=netS[it.id]||{};
-    let rev=0;if(Object.keys(per).length)Object.entries(per).forEach(([l,x])=>{rev+=ns[l]!=null?ns[l]:(+x||0)*(ap[l+'__'+it.id]??ia??price);});else rev=u*(ia??price);
+    const nu=unp[it.id]||{};
+    let rev=0;if(Object.keys(per).length)Object.entries(per).forEach(([l,x])=>{const est=ap[l+'__'+it.id]??ia??price;rev+=ns[l]!=null?ns[l]+(+nu[l]||0)*est:(+x||0)*est;});else rev=u*(ia??price);
     const avg=u?rev/u:ia;const am=avg>0?(avg-cost)/avg:null;const gp=rev-u*cost;
     const oh=stockAt(it.id);return {it,price,cost,mpk:price-cost,m,avg,am,mm:am??m,u,rev,gp,rm:rev>0?gp/rev:null,oh,ohCost:oh*cost,ohRetail:oh*(avg||price)};})
     .filter(r=>r.price>0||r.u>0||r.oh>0);
@@ -4703,7 +4711,7 @@ async function mgStockRender(el){
       const p=Math.max(1,ppc(it)||1),q=+l.qty||0,pk=q*p;const r=+l.line_total||0;const cpb=l.cost_per_box!=null?+l.cost_per_box:(+it.unit_cost||0)*p;
       const w=W[l.item_id]=W[l.item_id]||{it,bx:0,free:0,pk:0,rev:0,cost:0,inv:new Set()};if(l.is_free)w.free+=q;else w.bx+=q;w.pk+=pk;w.rev+=r;w.cost+=q*cpb;w.inv.add(i.id);}));
     ws=Object.values(W).map(w=>({...w,avg:w.pk?w.rev/w.pk:null,cpk:w.pk?w.cost/w.pk:null,gp:w.rev-w.cost,m:w.rev?(w.rev-w.cost)/w.rev:null})).sort((a,b)=>b.gp-a.gp);}
-  window._mg={rows,monthly,R,err,ws};mgStockDraw(el);}
+  window._mg={rows,monthly,R,err,ws,note};mgStockDraw(el);}
 function mgStockDraw(el){const D=window._mg||{rows:[],monthly:[]};const all=D.rows;const T=MG.target;const q=MG.q.trim().toLowerCase();
   let rows=all.filter(r=>!q||(r.it.name+' '+(r.it.sku||'')).toLowerCase().winc(q));
   if(MG.flag==='neg')rows=rows.filter(r=>r.mm!=null&&r.mm<0&&r.cost>0);else if(MG.flag==='low')rows=rows.filter(r=>r.mm!=null&&r.mm>=0&&r.mm<T/100&&r.cost>0);else if(MG.flag==='nocost')rows=rows.filter(r=>!(r.cost>0));else if(MG.flag==='noprice')rows=rows.filter(r=>!(r.price>0));else if(MG.flag==='sold')rows=rows.filter(r=>r.u>0);
@@ -4719,6 +4727,7 @@ function mgStockDraw(el){const D=window._mg||{rows:[],monthly:[]};const all=D.ro
         <label style="font-size:13px;display:flex;gap:6px;align-items:center">Target <input type="number" id="mg-t" value="${T}" min="1" max="99" style="width:60px">%</label>
         <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="mg-gst"${MG.gst?' checked':''}> Prices include GST</label><button class="btn" id="mg-xls">${svg(I.receipt,15)} Excel</button></div>
       <div class="hint" style="flex-basis:100%;margin:4px 0 0"><b>${esc(D.R?D.R.label:'')}</b>${repCentre?' · '+esc(loc(repCentre).name):scoped()?' · your centres':' · all centres'}${repCat?' · '+esc(repCat):''}. <b>Retail</b> = Square sales: units from each item’s history × each centre’s <b>actual average selling price</b> (last 12 months, after discounts, without GST — falls back to the Square price where there’s no sales history). <b>Wholesale</b> = issued invoices at the price charged. Cost = today’s product cost (average landed cost per packet). Margin = (actual price − cost) ÷ actual price.</div></div>
+    ${D.note?`<div class="banner info" style="margin-bottom:10px">${svg(I.alert,17)}<div>${D.note}</div></div>`:''}
     ${D.err?`<div class="banner warn" style="margin-bottom:10px">${svg(I.alert,17)}<div>${/item_sales_period|schema cache/i.test(D.err)?'Run <b>138_margin_period.sql</b> and <b>139_fast_item_sales.sql</b> in Supabase to see sales for a period.':/timeout/i.test(D.err)?'Loading sales took too long — run <b>139_fast_item_sales.sql</b> in Supabase (it makes this report fast).':esc(D.err)}</div></div>`:''}
     <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(165px,1fr))">
       <div class="tile accent"><div class="lbl">Retail sales (Square)</div><div class="val tnum">${money0(rev)}</div><div class="meta">${Math.round(units).toLocaleString()} units · ${sold.length} items</div></div>
