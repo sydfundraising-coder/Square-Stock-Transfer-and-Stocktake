@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.16-1';
+const APP_VERSION='2026.12.16-2';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -2238,6 +2238,53 @@ document.addEventListener('click',e=>{const nb=e.target.closest('#newBtn');const
     dp.hidden=!open;nb.setAttribute('aria-expanded',open?'true':'false');return;}
   const it=e.target.closest('[data-newi]');if(it&&dp.contains(it)){const x=(dp._items||[])[+it.dataset.newi];dp.hidden=true;if(x)newMenuRun(x);return;}
   if(!dp.hidden&&!e.target.closest('#newDrop')){dp.hidden=true;const b=document.getElementById('newBtn');if(b)b.setAttribute('aria-expanded','false');}},true);
+
+/* ===== OPTION B HOME (part 2): to-do cards · recently opened · quick create ===== */
+(function(){const st=document.createElement('style');st.textContent=`
+  .todo-box{background:none;border:0;padding:0}
+  .todo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:4px}
+  .todo-grid .todo{margin:0;flex-direction:column;align-items:flex-start;gap:8px;padding:14px 16px;border-radius:12px;background:var(--surface);min-height:112px}
+  .todo-grid .todo .todo-tx{font-size:14px;line-height:1.35}
+  .todo-grid .todo .todo-go{margin-top:auto}
+  .todo-grid .todo.crit{border-left:4px solid var(--crit)}
+  .hrc{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 20px}
+  .hrc-rec{flex:999 1 440px;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+  .hrc-rec h3,.hrc-new h3{margin:0;font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
+  .hrc-rec h3{padding:13px 16px;border-bottom:1px solid var(--border)}
+  .hrc-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--border);padding:11px 16px;font:inherit;font-size:14px;color:var(--ink);cursor:pointer}
+  .hrc-row:last-child{border-bottom:0}.hrc-row:hover{background:var(--surface-2)}
+  .hrc-chip{flex:none;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:999px}
+  .hrc-code{font-weight:700;flex:none}.hrc-det{color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .hrc-when{margin-left:auto;flex:none;font-size:12px;color:var(--faint)}
+  .hrc-empty{padding:14px 16px;color:var(--muted);font-size:13.5px}
+  .hrc-new{flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:8px}
+  .hrc-new h3{margin-bottom:2px}
+  .hrc-btn{display:flex;align-items:center;gap:10px;height:44px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--ink);font:inherit;font-size:14px;font-weight:600;padding:0 14px;cursor:pointer;text-align:left}
+  .hrc-btn:hover{border-color:var(--accent)}.hrc-btn svg{color:var(--accent);flex:none}`;document.head.appendChild(st);})();
+const HREC_KIND={tr:{l:'Transfer',bg:'#DBEAFE',fg:'#1E40AF',fn:'openTransfer'},po:{l:'PO',bg:'#FEF3C7',fg:'#78350F',fn:'openOrder'},
+  gr:{l:'Receipt',bg:'#DCFCE7',fg:'#166534',fn:'openReceipt'},inv:{l:'Invoice',bg:'#FFEDD5',fg:'#9A3412',fn:'openInvoice'}};
+function hrecLoad(){try{return JSON.parse(localStorage.getItem('home.recent')||'[]')||[];}catch(e){return [];}}
+function hrecPush(k,id){if(!id)return;const L=hrecLoad().filter(x=>!(x.k===k&&x.id===id));L.unshift({k,id,at:Date.now()});try{localStorage.setItem('home.recent',JSON.stringify(L.slice(0,8)));}catch(e){}}
+function hrecInfo(x){try{
+  if(x.k==='tr'){const t=S.transfers.find(y=>y.id===x.id);if(!t||!canSee(t))return null;return {code:t.code,det:`${loc(t.from_location).code} → ${loc(t.to_location).code} · ${(t.status||'').replace(/_/g,' ')}`};}
+  if(x.k==='po'){const o=S.orders.find(y=>y.id===x.id);if(!o)return null;const sp=(S.suppliers||[]).find(y=>y.id===o.supplier_id);return {code:o.code,det:`${sp?sp.name:'Supplier'} · ${(o.status||'').replace(/_/g,' ')}`};}
+  if(x.k==='gr'){const r=S.receipts.find(y=>y.id===x.id);if(!r)return null;return {code:r.code||'Receipt',det:(loc(r.location_id)||{}).name||''};}
+  if(x.k==='inv'){const i=(invList||[]).find(y=>y.id===x.id)||(S.invoices||[]).find(y=>y.id===x.id);if(!i)return null;return {code:i.code||'Invoice',det:(i.customer_name||'')+(i.status?' · '+i.status:'')};}
+ }catch(e){}return null;}
+function hrecAgo(ms){const m=Math.round((Date.now()-ms)/60000);if(m<1)return 'just now';if(m<60)return m+' min ago';const h=Math.round(m/60);if(h<24)return h+' hr ago';const d=Math.round(h/24);return d===1?'Yesterday':d+' days ago';}
+function homeRecentCreate(){if(HELPER)return '';
+  const rows=hrecLoad().map(x=>({x,i:hrecInfo(x)})).filter(r=>r.i).slice(0,5);
+  const rec=rows.length?rows.map(({x,i})=>{const K=HREC_KIND[x.k];return `<button type="button" class="hrc-row" data-hrec="${x.k}:${x.id}"><span class="hrc-chip" style="background:${K.bg};color:${K.fg}">${K.l}</span><span class="hrc-code">${esc(i.code)}</span><span class="hrc-det">${esc(i.det)}</span><span class="hrc-when">${hrecAgo(x.at)}</span></button>`;}).join('')
+    :`<div class="hrc-empty">Transfers, purchase orders, receipts and invoices you open will show here, so you can jump back to them.</div>`;
+  const L=(typeof newMenuItems==='function')?newMenuItems():[];
+  const qc=L.length?`<div class="hrc-new"><h3>${svg(I.plus,16)} Quick create</h3>${L.map((it,n)=>`<button type="button" class="hrc-btn" data-hnew="${n}">${svg(it.ic,17)}${esc(it.label)}</button>`).join('')}</div>`:'';
+  return `<div class="hrc"><div class="hrc-rec"><h3>${svg(I.clock||I.hourglass,16)} Recently opened</h3>${rec}</div>${qc}</div>`;}
+document.addEventListener('click',e=>{
+  const r=e.target.closest('[data-hrec]');if(r){const [k,id]=r.dataset.hrec.split(':');const K=HREC_KIND[k];if(K&&typeof window[K.fn]==='function')window[K.fn](id);return;}
+  const n=e.target.closest('[data-hnew]');if(n){const it=newMenuItems()[+n.dataset.hnew];if(it)newMenuRun(it);}});
+/* remember what was opened (wraps the existing open functions; behaviour unchanged) */
+setTimeout(()=>{Object.entries({openTransfer:'tr',openOrder:'po',openReceipt:'gr',openInvoice:'inv'}).forEach(([fn,k])=>{const o=window[fn];if(typeof o!=='function'||o._hrec)return;
+  const w=function(id){try{hrecPush(k,id);}catch(e){}return o.apply(this,arguments);};w._hrec=1;window[fn]=w;});},0);
 /* go(r)          – open a screen (adds a step to the browser's Back history)
    go(r,true)     – used by the Back button / browser back: no new history step */
 function go(r,fromHistory){
@@ -2279,7 +2326,7 @@ function homeTodo(){if(HELPER)return '';const T=[];const visT=S.transfers.filter
   const st=(S.stocktakes||[]).filter(x=>x.status==='open'&&(!scoped()||mine(x.location_id)));
   if(st.length)add(I.stocktake,`<b>${st.length} stock take${st.length===1?'':'s'} in progress</b>`,'Count','data-route="stocktake"');
   const dom=new Date().getDate();if(dom>=15&&dom<=20&&!st.length&&can('stocktake.do')&&scoped())add(I.stocktake,`<b>Monthly stock take due by the 20th</b>`,'Start','data-route="stocktake"');
-  return `<div class="todo-box"><div class="qa-head"><h3>${svg(I.check,16)} What do I need to do today?</h3></div>${T.length?T.join(''):`<div class="todo-none">${svg(I.check,18)} Nothing waiting for you right now.</div>`}</div>`;}
+  return `<div class="todo-box"><div class="qa-head"><h3>${svg(I.check,16)} What do I need to do today?</h3></div>${T.length?'<div class="todo-grid">'+T.join('')+'</div>':`<div class="todo-none">${svg(I.check,18)} Nothing waiting for you right now.</div>`}</div>`;}
 function homeShortcuts(){
   if(HELPER)return '';
   const seen=new Set(['dashboard']);const pick=[];
@@ -4556,6 +4603,7 @@ function vDash(v){
     <div class="hero"><h2>Good ${daypart}, ${esc(fname.charAt(0).toUpperCase()+fname.slice(1))}</h2><div class="sub">${esc(roleDef().name)} · ${esc(scopeLbl)} · ${fmtDate(today())}</div>
       <div class="hero-actions">${can('transfer.create')?`<button class="btn" data-act="new-transfer">${svg(I.plus,15)} Request stock</button>`:''}${qtCan()?`<button class="btn" data-act="quick-transfer">${svg(I.transfer,15)} Direct transfer</button>`:''}<button class="btn" data-route="transfers">${svg(I.truck,15)} Track transfers</button><button class="btn" data-route="reports">${svg(I.chart,15)} Reports</button>${can('sync.run')?`<button class="btn" data-act="sync">${svg(I.sync,15)} Sync now</button>`:''}</div></div>
     ${homeTodo()}
+    ${homeRecentCreate()}
     ${homeShortcuts()}
     ${scoped()&&!MYLOCS.length?`<div class="banner info">${svg(I.location,17)}<div>No centre assigned yet — ask a Super Admin.</div></div>`:''}
     <div class="tiles"${ROLE==='super_admin'||ROLE==='national_admin'?'':' style="display:none"'}>
