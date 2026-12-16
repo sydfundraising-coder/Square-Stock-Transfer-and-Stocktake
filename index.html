@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.16-2';
+const APP_VERSION='2026.12.16-3';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1134,6 +1134,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[da
 </div>
 
 <div id="overlay"></div>
+<aside id="pvPanel" class="pv" hidden aria-label="Preview"></aside>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -2285,10 +2286,92 @@ document.addEventListener('click',e=>{
 /* remember what was opened (wraps the existing open functions; behaviour unchanged) */
 setTimeout(()=>{Object.entries({openTransfer:'tr',openOrder:'po',openReceipt:'gr',openInvoice:'inv'}).forEach(([fn,k])=>{const o=window[fn];if(typeof o!=='function'||o._hrec)return;
   const w=function(id){try{hrecPush(k,id);}catch(e){}return o.apply(this,arguments);};w._hrec=1;window[fn]=w;});},0);
+
+/* ===== OPTION B PREVIEW PANEL (part 3): on wide screens a click on a transfer / purchase order row
+   shows it beside the list — progress, key facts, categories, activity. "Open full details" = the usual window. ===== */
+(function(){const st=document.createElement('style');st.textContent=`
+  .pv{position:fixed;top:76px;right:16px;bottom:16px;width:384px;z-index:30;background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-lg);display:flex;flex-direction:column;overflow:hidden}
+  .pv[hidden]{display:none}
+  body.pv-open .content-inner{padding-right:404px}
+  .pv-hd{display:flex;align-items:flex-start;gap:10px;padding:16px 16px 12px;border-bottom:1px solid var(--border)}
+  .pv-hd b{font-size:18px;display:block}.pv-hd small{color:var(--muted);font-size:13px}
+  .pv-x{margin-left:auto;flex:none;width:34px;height:34px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--muted);cursor:pointer;font-size:18px;line-height:1}
+  .pv-bd{flex:1;overflow:auto;padding:14px 16px 18px;display:flex;flex-direction:column;gap:14px}
+  .pv-steps{display:flex;gap:2px;border-radius:8px;overflow:hidden}
+  .pv-steps div{flex:1;text-align:center;font-size:11.5px;font-weight:700;padding:8px 2px;background:var(--surface-2);color:var(--muted)}
+  .pv-steps .done{background:#cde7e4;color:#134e4a}.pv-steps .cur{background:#0f766e;color:#fff}.pv-steps .stop{background:#ffe4e6;color:#9f1239}
+  .pv-acts{display:flex;flex-wrap:wrap;gap:8px}
+  .pv-dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;font-size:13.5px;margin:0}
+  .pv-dl dt{font-size:11.5px;color:var(--muted);margin:0}.pv-dl dd{margin:2px 0 0;font-weight:600}
+  .pv-act h4{margin:0 0 8px;font-size:13.5px}
+  .pv-ev{display:flex;gap:8px;font-size:13px;margin-bottom:8px;line-height:1.35}
+  .pv-ev i{flex:none;width:8px;height:8px;margin-top:5px;border-radius:50%;background:#94a3b8}.pv-ev i.on{background:#0f766e}
+  .pv-ev small{color:var(--muted)}
+  tr.pv-sel>td,tr.pv-sel>th{background:var(--accent-soft)!important}
+  @media (max-width:1199px){.pv{display:none!important}body.pv-open .content-inner{padding-right:0}}`;document.head.appendChild(st);})();
+const PV={k:null,id:null};
+const pvWide=()=>window.innerWidth>=1200;
+function pvClose(){const p=document.getElementById('pvPanel');if(p){p.hidden=true;p.innerHTML='';}document.body.classList.remove('pv-open');PV.k=PV.id=null;
+  document.querySelectorAll('tr.pv-sel').forEach(r=>r.classList.remove('pv-sel'));}
+function pvWho(id){const p=(S.profiles||[]).find(x=>x.id===id);return p?(p.full_name||p.email||''):'';}
+function pvWhen(ts){if(!ts)return '';const d=new Date(ts);return isNaN(d)?'':d.toLocaleString('en-AU',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});}
+function pvSteps(names,cur,stopped){return `<div class="pv-steps" role="list" aria-label="Progress">${names.map((n,i)=>`<div role="listitem" class="${stopped&&i===cur?'stop':i<cur?'done':i===cur?'cur':''}">${esc(n)}</div>`).join('')}</div>`;}
+function pvEvents(ev){ev=ev.filter(x=>x&&x.ts).sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));
+  return ev.length?ev.map((x,i)=>`<div class="pv-ev"><i class="${i===0?'on':''}"></i><span><b>${esc(x.t)}</b>${x.who?' by '+esc(x.who):''} <small>· ${pvWhen(x.ts)}</small></span></div>`).join(''):'<div style="color:var(--muted);font-size:13px">No activity recorded yet.</div>';}
+async function pvAudit(code,box){if(!code||!box)return;try{const{data}=await sb.from('audit_log').select('ts,action,actor').ilike('action','%'+code+'%').order('ts',{ascending:false}).limit(8);
+    if(!data||!data.length||!document.body.contains(box))return;
+    box.innerHTML+=`<div style="border-top:1px dashed var(--border);margin:6px 0 8px"></div>`+data.map(a=>`<div class="pv-ev"><i></i><span>${esc(String(a.action||'').slice(0,140))}${a.actor?' — '+esc(pvWho(a.actor)):''} <small>· ${pvWhen(a.ts)}</small></span></div>`).join('');}catch(e){}}
+function pvTransfer(t){const steps=['Requested','Approved','Packed','Sent','Received'];
+  const ix={requested:0,approved:t.picking_started_at?2:1,picked:2,in_transit:3,partially_received:3,received:4}[t.status];const stopped=ix==null;
+  const ent=(t.lines||[]).map(l=>{const it=item(l.item_id);const pk=+(l.qty_dispatched||l.qty_requested||0);return {it,pk,boxes:ppc(it)?pk/ppc(it):0};});
+  const bx=ent.reduce((a,e)=>a+e.boxes,0),pk=ent.reduce((a,e)=>a+e.pk,0);
+  const ev=[{t:'Requested',who:pvWho(t.created_by),ts:t.created_at},{t:'Approved',who:pvWho(t.approved_by),ts:t.approved_at},{t:'Sent',ts:t.dispatched_at},{t:'Received',ts:t.received_at}];
+  return {title:t.code,sub:`${loc(t.from_location).name} → ${loc(t.to_location).name}`,code:t.code,
+    body:`${pvSteps(stopped?['Requested',(tStat(t)||{}).label||t.status]:steps,stopped?1:ix,stopped)}
+      <div class="pv-acts"><button type="button" class="btn primary sm" data-pvopen>Open full details</button></div>
+      <dl class="pv-dl"><div><dt>Status</dt><dd>${sPillT(t)}</dd></div><div><dt>Created</dt><dd>${fmtDate(t.created_at)}</dd></div>
+        <div><dt>Lines</dt><dd>${(t.lines||[]).length} item${(t.lines||[]).length===1?'':'s'}</dd></div><div><dt>Boxes / packets</dt><dd>${(Math.round(bx*100)/100).toLocaleString('en-AU')} · ${pk.toLocaleString('en-AU')}</dd></div></dl>
+      ${catSummaryHtml(ent,true)}
+      <div class="pv-act"><h4>Activity</h4><div data-pvact>${pvEvents(ev)}</div></div>`};}
+function pvOrder(o){const steps=['Draft','Placed','Shipped','Received'];const ix={draft:0,placed:1,shipped:2,received:3}[o.status];const stopped=ix==null;
+  const ent=(o.lines||[]).map(l=>{const it=item(l.item_id);const q=typeof poOrdQ==='function'?+poOrdQ(l)||0:+(l.qty||0);return {it,pk:q,boxes:ppc(it)?q/ppc(it):0};});
+  const ev=[{t:'Created',who:pvWho(o.created_by),ts:o.created_at},{t:'Placed',ts:o.placed_at},{t:'Received',ts:o.received_at}];
+  const sp=(typeof spPill==='function'&&o.supplier_status)?spPill(o.supplier_status):'<span style="color:var(--faint)">—</span>';
+  return {title:o.code,sub:`${esc(supplier(o.supplier_id).name)} → ${esc(loc(o.location_id).name)}`,code:o.code,
+    body:`${pvSteps(stopped?['Draft',(OSTATUS[o.status]||{label:o.status}).label]:steps,stopped?1:ix,stopped)}
+      <div class="pv-acts"><button type="button" class="btn primary sm" data-pvopen>Open full details</button></div>
+      <dl class="pv-dl"><div><dt>Status</dt><dd>${oPill(o.status,o)}</dd></div><div><dt>Supplier says</dt><dd>${sp}</dd></div>
+        <div><dt>ETA</dt><dd>${o.status==='received'?'—':fmtDate(o.expected_on)}</dd></div><div><dt>Value</dt><dd>${oValTxt(o)}</dd></div>
+        <div><dt>Lines</dt><dd>${(o.lines||[]).length}</dd></div><div><dt>Created</dt><dd>${fmtDate(o.created_at)}</dd></div></dl>
+      ${catSummaryHtml(ent,true)}
+      <div class="pv-act"><h4>Activity</h4><div data-pvact>${pvEvents(ev)}</div></div>`};}
+function pvShow(k,id,row){let d=null;try{
+    if(k==='tr'){const t=S.transfers.find(x=>x.id===id);if(t)d=pvTransfer(t);}
+    else{const o=S.orders.find(x=>x.id===id);if(o)d=pvOrder(o);} }catch(e){console.error(e);d=null;}
+  if(!d)return false;
+  const p=document.getElementById('pvPanel');PV.k=k;PV.id=id;
+  p.innerHTML=`<div class="pv-hd"><div><b>${esc(d.title)}</b><small>${d.sub}</small></div><button type="button" class="pv-x" data-pvclose aria-label="Close preview">×</button></div><div class="pv-bd">${d.body}</div>`;
+  p.hidden=false;document.body.classList.add('pv-open');
+  document.querySelectorAll('tr.pv-sel').forEach(r=>r.classList.remove('pv-sel'));if(row)row.classList.add('pv-sel');
+  try{if(typeof hrecPush==='function')hrecPush(k==='tr'?'tr':'po',id);}catch(e){}
+  pvAudit(d.code,p.querySelector('[data-pvact]'));return true;}
+document.addEventListener('click',e=>{
+  if(e.target.closest('[data-pvclose]')){pvClose();return;}
+  if(e.target.closest('[data-pvopen]')){const k=PV.k,id=PV.id;pvClose();if(k==='tr')openTransfer(id);else if(k==='po')openOrder(id);return;}
+  if(e.target.closest('[data-route]')&&!e.target.closest('#pvPanel')){pvClose();return;}
+  if(!pvWide()||(route!=='transfers'&&route!=='orders'))return;
+  const row=e.target.closest('#view tr.clickable[data-tr], #view tr.clickable[data-order]');if(!row)return;
+  if(e.target.closest('button,a,input,select,textarea,label,.doclink'))return;
+  const k=row.dataset.tr?'tr':'po',id=row.dataset.tr||row.dataset.order;
+  if(PV.k===k&&PV.id===id){e.preventDefault();e.stopPropagation();pvClose();return;}
+  if(pvShow(k,id,row)){e.preventDefault();e.stopPropagation();}},true);
+window.addEventListener('popstate',()=>pvClose());
+window.addEventListener('resize',()=>{if(!pvWide()&&PV.k)pvClose();});
 /* go(r)          – open a screen (adds a step to the browser's Back history)
    go(r,true)     – used by the Back button / browser back: no new history step */
 function go(r,fromHistory){
   if(r==='__more'){toggleSidebar(true);return;}
+  if(typeof pvClose==='function'&&r!==route)pvClose();
   if(HELPER)r='stocktake';
   if(r==='adjustments'){saTab='writeoff';r='stockadj';}
   if(r==='purchasing'){repTab='purchases';r='reports';}
