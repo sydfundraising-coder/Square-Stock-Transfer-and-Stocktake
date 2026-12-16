@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.13-5';
+const APP_VERSION='2026.12.16-1';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1111,6 +1111,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[da
       <div class="tb-title"><div class="crumbs" id="pageEyebrow"></div><h1 id="pageTitle">Home</h1><div class="sub" id="pageSub"></div></div>
       <div class="spacer"></div>
       <button type="button" class="tb-search" id="cmdkBtn" title="Search screens and actions (Ctrl K)" aria-label="Search screens and actions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" width="17" height="17"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Go to…</span><kbd>Ctrl K</kbd></button>
+      <div class="newmenu"><button type="button" class="tb-new" id="newBtn" aria-haspopup="menu" aria-expanded="false" title="Create something new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" width="16" height="16"><path d="M12 5v14M5 12h14"/></svg><span>New</span></button><div class="new-drop" id="newDrop" role="menu" hidden></div></div>
       <button class="theme-btn help-btn" id="helpBtn" aria-label="Help (F1)" title="Help (F1)" onclick="openHelp('screen')">?</button>
       <button class="theme-btn" id="themeBtn" aria-label="Theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M12 3v2M12 19v2M5 5l1.5 1.5M17.5 17.5 19 19M3 12h2M19 12h2M5 19l1.5-1.5M17.5 6.5 19 5"/><circle cx="12" cy="12" r="3.5"/></svg></button>
       <div class="usermenu">
@@ -2070,27 +2071,27 @@ function renderRoleChip(prof){
 })();
 /* ---------- nav ---------- */
 const NAV=[
-  {id:'dashboard',label:'Home',icon:I.home,group:'Overview',kw:'dashboard start main'},
-  {id:'reports',label:'Reports',icon:I.chart,group:'Overview',need:'audit.view'},
-  {id:'stockstatus',label:'Stock Status',icon:I.box,group:'Overview'},
-  {id:'purchasing',label:'Purchasing Insights',icon:I.chart,group:'Overview',kw:'purchase report supplier spend lead time reorder buy price fill rate scorecard',show:()=>false}, /* moved into Reports → Purchases */
-  {id:'perf',label:'Sales & Performance',icon:I.trend,group:'Sales reports',area:'sales',kw:'square revenue diwali insights'},
-  {id:'transfers',label:'Transfers',icon:I.transfer,group:'Stock Movement',badge:()=>myActionCount()},
-  {id:'orders',label:'Purchase Orders',short:'POs',kw:'po supplier buy',icon:I.order,group:'Stock Movement',badge:()=>incomingCount()+poAwaitingCount()+poSupplierUpdatesCount(),show:()=>canPO()},
-  {id:'receipts',label:'Goods Receipts',kw:'receive delivery supplier',icon:I.inbox,group:'Stock Movement'},
-  {id:'freight',label:'Freight',icon:I.truck,group:'Stock Movement'},
-  {id:'warehouse',label:'Warehouse Allocation',icon:I.warehouse,group:'Stock Movement'},
-  {id:'stocktake',label:'Stock Take',short:'Stock Take',kw:'count spot check helpers',icon:I.stocktake,group:'Inventory',badge:()=>S.stocktakes.filter(s=>(!scoped()||mine(s.location_id))&&s.status==='open').length+((S.stFlags||[]).length)+(S.helperReqN||0)},
-  {id:'stockadj',label:'Stock Adjustments',kw:'adjust move code found correction repack damage damaged expiry expired write off broken',icon:I.sync,group:'Inventory',badge:()=>(saCanApprove()?(S.adjPending||0):0)+adjPendingCount()},
-  {id:'adjustments',label:'Damage / Expiry',kw:'write off expired broken',icon:I.damage,group:'Inventory',badge:()=>adjPendingCount(),show:()=>false}, /* merged into Stock Adjustments (tab “Damaged / expired”) */
-  {id:'expiry',label:'Near Expiry',kw:'best before bb dates',icon:I.hourglass,group:'Inventory',badge:()=>nearExpiryCount()},
-  {id:'catalog',label:'Catalogue',kw:'items products prices',icon:I.catalog,group:'Inventory'},
-  {id:'labels',label:'Shelf Labels',kw:'barcode print',icon:I.tag,group:'Inventory'},
-  {id:'mfg',label:'Manufacturing',kw:'production recipe batch ingredients kitchen dymo lot traceability',icon:I.factory,group:'Inventory',show:()=>!!(MFG&&MFG.access)},
-  {id:'sales',label:'Sales',kw:'invoice customers statements credit',icon:I.invoice,group:'Selling',area:'sales',need:'*',perm:'sales',badge:()=>salesOverdueCount()},
+  {id:'dashboard',label:'Home',icon:I.home,group:'Home',kw:'dashboard start main'},
+  {id:'stockstatus',label:'Stock Status',icon:I.box,group:'Stock'},
+  {id:'catalog',label:'Catalogue',kw:'items products prices',icon:I.catalog,group:'Stock'},
+  {id:'stocktake',label:'Stock Take',short:'Stock Take',kw:'count spot check helpers',icon:I.stocktake,group:'Stock',badge:()=>S.stocktakes.filter(s=>(!scoped()||mine(s.location_id))&&s.status==='open').length+((S.stFlags||[]).length)+(S.helperReqN||0)},
+  {id:'stockadj',label:'Stock Adjustments',kw:'adjust move code found correction repack damage damaged expiry expired write off broken',icon:I.sync,group:'Stock',badge:()=>(saCanApprove()?(S.adjPending||0):0)+adjPendingCount()},
+  {id:'adjustments',label:'Damage / Expiry',kw:'write off expired broken',icon:I.damage,group:'Stock',badge:()=>adjPendingCount(),show:()=>false}, /* merged into Stock Adjustments (tab “Damaged / expired”) */
+  {id:'expiry',label:'Near Expiry',kw:'best before bb dates',icon:I.hourglass,group:'Stock',badge:()=>nearExpiryCount()},
+  {id:'labels',label:'Shelf Labels',kw:'barcode print',icon:I.tag,group:'Stock'},
+  {id:'mfg',label:'Manufacturing',kw:'production recipe batch ingredients kitchen dymo lot traceability',icon:I.factory,group:'Stock',show:()=>!!(MFG&&MFG.access)},
+  {id:'transfers',label:'Transfers',icon:I.transfer,group:'Moving stock',badge:()=>myActionCount()},
+  {id:'receipts',label:'Goods Receipts',kw:'receive delivery supplier',icon:I.inbox,group:'Moving stock'},
+  {id:'freight',label:'Freight',icon:I.truck,group:'Moving stock'},
+  {id:'warehouse',label:'Warehouse Allocation',icon:I.warehouse,group:'Moving stock'},
+  {id:'orders',label:'Purchase Orders',short:'POs',kw:'po supplier buy',icon:I.order,group:'Buying',badge:()=>incomingCount()+poAwaitingCount()+poSupplierUpdatesCount(),show:()=>canPO()},
+  {id:'suppliers',label:'Suppliers',icon:I.supplier,group:'Buying',need:'supplier.manage'},
+  {id:'sales',label:'Sales & Invoices',kw:'invoice customers statements credit',icon:I.invoice,group:'Selling',area:'sales',need:'*',perm:'sales',badge:()=>salesOverdueCount()},
   {id:'online',label:'Online Orders',kw:'web square online pickup delivery customer',icon:I.inbox,group:'Selling',area:'sales',badge:()=>S.onlineActive||0},
-  {id:'cash',label:'Cash on Hand',kw:'banking till drawer',icon:I.wallet,group:'Cash',area:'sales'},
-  {id:'suppliers',label:'Suppliers',icon:I.supplier,group:'Admin',need:'supplier.manage'},
+  {id:'cash',label:'Cash on Hand',kw:'banking till drawer',icon:I.wallet,group:'Selling',area:'sales'},
+  {id:'reports',label:'Reports',icon:I.chart,group:'Reports',need:'audit.view'},
+  {id:'perf',label:'Sales & Performance',icon:I.trend,group:'Reports',area:'sales',kw:'square revenue diwali insights'},
+  {id:'purchasing',label:'Purchasing Insights',icon:I.chart,group:'Reports',kw:'purchase report supplier spend lead time reorder buy price fill rate scorecard',show:()=>false}, /* moved into Reports → Purchases */
   {id:'locations',label:'Locations',icon:I.location,group:'Admin',need:'location.manage'},
   {id:'users',label:'Users & Roles',icon:I.users,group:'Admin',need:'*'},
   {id:'audit',label:'Audit Log',icon:I.audit,group:'Admin',need:'audit.view'},
@@ -2124,14 +2125,14 @@ try{NAVUI.fav=JSON.parse(localStorage.getItem('nav.fav')||'[]')||[];}catch(e){}
 try{NAVUI.recent=JSON.parse(localStorage.getItem('nav.recent')||'[]')||[];}catch(e){}
 function navSaveClosed(){try{localStorage.setItem('nav.closed',JSON.stringify(NAVUI.closed));}catch(e){}}
 function navSaveFav(){try{localStorage.setItem('nav.fav',JSON.stringify(NAVUI.fav));}catch(e){}}
-function navGroupOf(r){const n=NAV.find(x=>x.id===r);return n?(n.area==='sales'?'Shayona Sales › ':'')+n.group:'';}
+function navGroupOf(r){const n=NAV.find(x=>x.id===r);return n&&n.group!=='Home'?n.group:'';}
 /* SHAYONA SALES AREA (UAT 5.3): sales, online orders and cash live in their own area, apart from stock control */
 const navAreaOf=n=>n&&n.area==='sales'?'sales':'stock';
 function navSalesItems(){return NAV.filter(n=>n.area==='sales'&&navVisible(n));}
 function navSetArea(a,open){NAVUI.area=a==='sales'?'sales':'stock';try{localStorage.setItem('nav.area',NAVUI.area);}catch(e){}
   if(open){const cur=NAV.find(x=>x.id===route);if(navAreaOf(cur)===NAVUI.area&&route!=='dashboard'){renderNav();return;}
     const first=NAVUI.area==='sales'?(navSalesItems()[0]||{}).id:'dashboard';if(first)go(first);else renderNav();}else renderNav();}
-function navAreaSwitch(){if(HELPER||!navSalesItems().length)return '';const b=navSalesItems().reduce((t,n)=>t+navBadge(n),0);
+function navAreaSwitch(){return ''; /* Option B: one grouped menu */ if(HELPER||!navSalesItems().length)return '';const b=navSalesItems().reduce((t,n)=>t+navBadge(n),0);
   const btn=(a,ic,t,sub,badge)=>{const on=NAVUI.area===a;return `<button type="button" role="tab" data-navarea="${a}" class="${on?'on':''}" aria-selected="${on}" title="${esc(t)} — ${esc(sub)}"><span class="na-ic">${svg(ic,17)}</span><span class="na-tx"><b>${esc(t)}</b><small>${esc(sub)}</small></span>${on?'<span class="na-on">Open</span>':(badge?`<i class="na-dot">${badge}</i>`:'')}</button>`;};
   return `<div class="nav-area-lbl">Switch area</div><div class="nav-area" role="tablist" aria-label="Area">${btn('stock',I.box,'Stock control','Transfers, stock, orders',0)}${btn('sales',I.trend,'Shayona Sales','Sales, online orders, cash',b)}</div>`;}
 (function(){const st=document.createElement('style');st.textContent=`.nav-area-lbl{margin:4px 14px 6px;font-size:10.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#fbbf24}
@@ -2161,7 +2162,7 @@ function renderNav(){
   const q=(NAVUI.q||'').trim().toLowerCase();
   {const cur=NAV.find(x=>x.id===route);if(cur&&route!=='dashboard'&&navAreaOf(cur)!==NAVUI.area){NAVUI.area=navAreaOf(cur);try{localStorage.setItem('nav.area',NAVUI.area);}catch(e){}}}
   if(NAVUI.area==='sales'&&!navSalesItems().length)NAVUI.area='stock';
-  const vis=NAV.filter(navVisible).filter(n=>navMatch(n,q)).filter(n=>q||n.id==='dashboard'||navAreaOf(n)===NAVUI.area);
+  const vis=NAV.filter(navVisible).filter(n=>navMatch(n,q)).filter(n=>q||true);
   const groups=[];
   const favs=q?[]:navFavs();
   if(favs.length)groups.push({name:'Favourites',items:favs,fav:true});
@@ -2187,6 +2188,56 @@ function renderNav(){
   const bb=document.getElementById('backBtn');if(bb)bb.hidden=!(NAVUI.idx>0)||HELPER;
   if(!renderNav._seen){const act=document.querySelector('#nav .nav-item.active');if(act){renderNav._seen=1;try{act.scrollIntoView({block:'nearest'});}catch(e){}}}
 }
+
+/* ===== OPTION B FRAME (Dec 2026) — dark-teal side menu, white top bar, + New ===== */
+(function(){const st=document.createElement('style');st.textContent=`
+  .sidebar{--surface:#0f3f3b;--surface-2:rgba(255,255,255,.07);--ink:#f1faf9;--muted:#d3e8e5;--faint:#9cc9c4;
+    --border:rgba(255,255,255,.11);--border-strong:rgba(255,255,255,.2);--accent-soft:rgba(245,158,11,.2);--accent-ink:#fcd34d;
+    background:#134e4a;box-shadow:none}
+  [data-theme="dark"] .sidebar{background:#0d302d}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .sidebar{background:#0d302d}}
+  .sidebar .brand-mark{background:#0f766e;box-shadow:none}
+  .nav-group{color:#9cc9c4;letter-spacing:.09em}
+  .nav-group:hover{color:#e6f2f1}
+  .nav-group[data-navgrp="Home"]{display:none}
+  .nav-item{color:#e6f2f1}
+  .nav-item:hover{background:rgba(255,255,255,.09);color:#fff}
+  .nav-item.active{background:#f59e0b;color:#1f2933;font-weight:700}
+  .nav-item.active svg{color:#1f2933;opacity:1}
+  .nav-item.active::before{display:none}
+  .nav-item .badge-count{box-shadow:none}
+  .nav-item.active .badge-count{background:rgba(0,0,0,.2);color:#1f2933}
+  .nav-item.active .ni-star{color:#1f2933}
+  .nav-find input:focus{border-color:#f59e0b;box-shadow:0 0 0 3px rgba(245,158,11,.22)}
+  .topbar{background:var(--surface);box-shadow:none}
+  @media (min-width:761px){.topbar .tb-search{flex:0 1 440px;min-width:260px;height:40px;background:var(--surface-2)}}
+  .newmenu{position:relative;flex:none}
+  .tb-new{display:inline-flex;align-items:center;gap:6px;height:38px;padding:0 14px;border:0;border-radius:10px;background:#0f766e;color:#fff;font:inherit;font-weight:700;font-size:14px;cursor:pointer}
+  .tb-new:hover{background:#115e59}
+  .new-drop{position:absolute;right:0;top:46px;min-width:230px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow-lg);padding:6px;z-index:70}
+  .new-drop button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:9px 10px;font:inherit;font-size:14px;color:var(--ink);cursor:pointer}
+  .new-drop button:hover{background:var(--surface-2)}
+  .new-drop button svg{color:var(--accent);flex:none}
+  @media (max-width:760px){.tb-new span{display:none}.tb-new{width:40px;padding:0;justify-content:center}}`;document.head.appendChild(st);})();
+/* "+ New": only lists what this person is allowed to create; opens the screen, then its own form */
+function newMenuItems(){const L=[];const add=(ic,label,r,act)=>{if(navItem(r))L.push({ic,label,r,act});};
+  if(can('transfer.create'))add(I.transfer,'Transfer','transfers','new-transfer');
+  if(can('order.create')&&canPO())add(I.order,'Purchase order','orders','new-order');
+  if(can('receipt.create'))add(I.inbox,'Goods receipt','receipts','new-receipt');
+  add(I.sync,'Stock adjustment','stockadj','new-adj');
+  if(can('stocktake.do'))add(I.stocktake,'Stock take','stocktake','new-stock');
+  add(I.invoice,'Invoice','sales','new-invoice');
+  return L;}
+function newMenuRun(it){go(it.r);setTimeout(()=>{try{
+    if(it.act==='new-adj'){const b=document.getElementById('sa-new');if(b)b.click();else if(typeof openStockAdj==='function')openStockAdj();return;}
+    if(it.act==='new-invoice'){const b=document.getElementById('in-new');if(b)b.click();return;}
+    const b=document.querySelector('[data-act="'+it.act+'"]');if(b)b.click();}catch(e){console.error(e);}},180);}
+document.addEventListener('click',e=>{const nb=e.target.closest('#newBtn');const dp=document.getElementById('newDrop');if(!dp)return;
+  if(nb){e.stopPropagation();const open=dp.hidden;if(open){const L=newMenuItems();
+      dp.innerHTML=L.length?L.map((x,i)=>`<button type="button" role="menuitem" data-newi="${i}">${svg(x.ic,17)}<span>${esc(x.label)}</span></button>`).join(''):'<div style="padding:10px;color:var(--muted);font-size:13px">Nothing you can create here.</div>';dp._items=L;}
+    dp.hidden=!open;nb.setAttribute('aria-expanded',open?'true':'false');return;}
+  const it=e.target.closest('[data-newi]');if(it&&dp.contains(it)){const x=(dp._items||[])[+it.dataset.newi];dp.hidden=true;if(x)newMenuRun(x);return;}
+  if(!dp.hidden&&!e.target.closest('#newDrop')){dp.hidden=true;const b=document.getElementById('newBtn');if(b)b.setAttribute('aria-expanded','false');}},true);
 /* go(r)          – open a screen (adds a step to the browser's Back history)
    go(r,true)     – used by the Back button / browser back: no new history step */
 function go(r,fromHistory){
@@ -3547,7 +3598,7 @@ const HOWTO={
     {t:'Check what’s about to expire',ic:'hourglass',r:'expiry',why:'Sell it first, move it, or write it off. You also get an email about this every Monday.',s:['Open <b>Near Expiry</b>. Red rows have already expired.','Put soon-to-expire stock at the front, or ask about moving it to a busier centre.','Use <b>Write off</b> for anything already expired.']},
   ],
   admin:[
-    {t:'Count the cash',ic:'wallet',r:'cash',why:'Cash on Hand compares your count with Square’s cash sales.',s:['Open <b>Shayona Sales → Cash on Hand</b>.','Enter the count by note and coin, then <b>Save</b>. Short / over is worked out for you.','Record banking and any paid-outs so the balance stays right.']},
+    {t:'Count the cash',ic:'wallet',r:'cash',why:'Cash on Hand compares your count with Square’s cash sales.',s:['Open <b>Selling → Cash on Hand</b>.','Enter the count by note and coin, then <b>Save</b>. Short / over is worked out for you.','Record banking and any paid-outs so the balance stays right.']},
   ],
   hub:[
     {t:'Pack and send a transfer',ic:'box',r:'transfers',why:'Approved requests need packing, then sending with the freight.',s:['On <b>Home</b>, click <b>Pack</b> (or open an <b>Approved</b> transfer).','Click <b>Pick items</b>, enter the boxes you are sending from each location. Out of stock? Send a substitute or leave it for back order.','When the freight collects, click <b>Mark sent</b> and add the tracking number.']},
