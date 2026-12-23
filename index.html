@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.16-3';
+const APP_VERSION='2026.12.24-1';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1650,8 +1650,10 @@ const trShortV=t=>(t.lines||[]).reduce((s,l)=>s+Math.max(0,l.qty_dispatched-l.qt
 const STATUS={draft:{label:'Draft',cls:'p-draft'},requested:{label:'Requested',cls:'p-req'},approved:{label:'Approved',cls:'p-appr'},picked:{label:'Packed',cls:'p-picked'},in_transit:{label:'On the way',cls:'p-transit'},partially_received:{label:'Part received',cls:'p-partial'},received:{label:'Received',cls:'p-done'},cancelled:{label:'Cancelled',cls:'p-cancel'}};
 const sPill=s=>`<span class="pill ${(STATUS[s]||STATUS.requested).cls}">${(STATUS[s]||{label:s}).label}</span>`;
 function tStat(t){ if(t.status==='approved'&&t.picking_started_at) return {label:'Packing',cls:'p-partial'}; return STATUS[t.status]||{label:t.status,cls:'p-draft'}; }
+const poOpenSt=s=>s==='placed'||s==='shipped'||s==='partially_received';   // still expecting goods (migration 145: part received)
+const poRemQ=l=>Math.max(0,(+l.qty||0)-(+l.qty_received||0));
 const sPillT=t=>`<span class="pill ${tStat(t).cls}">${tStat(t).label}</span>`;
-const OSTATUS={draft:{label:'Draft',cls:'p-draft'},placed:{label:'Placed',cls:'p-req'},shipped:{label:'Shipped',cls:'p-transit'},received:{label:'Received',cls:'p-done'},cancelled:{label:'Cancelled',cls:'p-cancel'}};
+const OSTATUS={draft:{label:'Draft',cls:'p-draft'},placed:{label:'Placed',cls:'p-req'},shipped:{label:'Shipped',cls:'p-transit'},partially_received:{label:'Part received',cls:'p-partial'},received:{label:'Received',cls:'p-done'},cancelled:{label:'Cancelled',cls:'p-cancel'}};
 const oPill=(s,o)=>`<span class="pill ${(OSTATUS[s]||OSTATUS.placed).cls}">${(OSTATUS[s]||{label:s}).label}</span>${o&&('approved_at' in o)&&!o.approved_at&&s==='placed'?' <span class="pill p-req" title="A National Admin or Super Admin must approve it before it is emailed to the supplier">Awaiting approval</span>':''}`;
 /* orders waiting for a National / Super Admin to approve (shown on the menu badge for approvers) */
 const poAwaitingCount=()=>(typeof HELPER!=='undefined'&&!HELPER&&natX('po.approve'))?(S.orders||[]).filter(o=>('approved_at' in o)&&!o.approved_at&&o.status==='placed').length:0;
@@ -2114,7 +2116,7 @@ function navRoleHide(id){if(ROLE==='super_admin'||ROLE==='national_admin')return
   return !!rule[id];}
 function navVisible(n){ if(HELPER)return n.id==='stocktake'; if(navRoleHide(n.id))return false; if(n.show&&!n.show())return false; if(!n.need)return true; if(n.need==='*')return ROLE==='super_admin'||(!!n.perm&&hasX(n.perm)); return can(n.need); }
 function myActionCount(){return S.transfers.filter(t=>{if(!canSee(t))return false;if(t.status==='requested'&&canApproveT(t))return true;if((t.status==='approved'||t.status==='picked')&&canDispatchT(t))return true;if((t.status==='in_transit'||t.status==='partially_received')&&canReceiveT(t))return true;return false;}).length;}
-function incomingCount(){return S.orders.filter(o=>(!scoped()||mine(o.location_id))&&(o.status==='placed'||o.status==='shipped')).length;}
+function incomingCount(){return S.orders.filter(o=>(!scoped()||mine(o.location_id))&&poOpenSt(o.status)).length;}
 function adjPendingCount(){return (S.adjReq||[]).filter(r=>r.status==='pending'&&(!scoped()||mine(r.location_id))).length;}
 const ADJST={pending:{l:'Pending',c:'p-req'},approved:{l:'Approved',c:'p-done'},rejected:{l:'Rejected',c:'p-cancel'},cancelled:{l:'Cancelled',c:'p-cancel'},reversed:{l:'Reversed',c:'p-cancel'}};
 const adjPill=s=>`<span class="pill ${(ADJST[s]||{c:'p-draft'}).c}">${(ADJST[s]||{l:s}).l}</span>`;
@@ -2333,7 +2335,7 @@ function pvTransfer(t){const steps=['Requested','Approved','Packed','Sent','Rece
         <div><dt>Lines</dt><dd>${(t.lines||[]).length} item${(t.lines||[]).length===1?'':'s'}</dd></div><div><dt>Boxes / packets</dt><dd>${(Math.round(bx*100)/100).toLocaleString('en-AU')} · ${pk.toLocaleString('en-AU')}</dd></div></dl>
       ${catSummaryHtml(ent,true)}
       <div class="pv-act"><h4>Activity</h4><div data-pvact>${pvEvents(ev)}</div></div>`};}
-function pvOrder(o){const steps=['Draft','Placed','Shipped','Received'];const ix={draft:0,placed:1,shipped:2,received:3}[o.status];const stopped=ix==null;
+function pvOrder(o){const steps=['Draft','Placed',o.status==='partially_received'?'Part received':'Shipped','Received'];const ix={draft:0,placed:1,shipped:2,partially_received:2,received:3}[o.status];const stopped=ix==null;
   const ent=(o.lines||[]).map(l=>{const it=item(l.item_id);const q=typeof poOrdQ==='function'?+poOrdQ(l)||0:+(l.qty||0);return {it,pk:q,boxes:ppc(it)?q/ppc(it):0};});
   const ev=[{t:'Created',who:pvWho(o.created_by),ts:o.created_at},{t:'Placed',ts:o.placed_at},{t:'Received',ts:o.received_at}];
   const sp=(typeof spPill==='function'&&o.supplier_status)?spPill(o.supplier_status):'<span style="color:var(--faint)">—</span>';
@@ -2397,7 +2399,7 @@ function homeTodo(){if(HELPER)return '';const T=[];const visT=S.transfers.filter
   if(pack.length)add(I.box,`<b>${pack.length} transfer${pack.length===1?'':'s'} to pack and send</b>${pack.some(t=>t.backorder_of)?' (incl. back orders)':''}`,'Pack',pack.length===1?`data-tr="${pack[0].id}"`:'data-route="transfers"');
   const packed=visT.filter(t=>t.status==='picked'&&canDispatchT(t));
   if(packed.length)add(I.truck,`<b>${packed.length} packed, waiting for the freight</b> — mark sent when collected`,'Send',packed.length===1?`data-tr="${packed[0].id}"`:'data-route="transfers"');
-  const pos=S.orders.filter(o=>(!scoped()||mine(o.location_id))&&(o.status==='placed'||o.status==='shipped'));
+  const pos=S.orders.filter(o=>(!scoped()||mine(o.location_id))&&poOpenSt(o.status));
   const due=pos.filter(o=>o.expected_on&&o.expected_on<=today());
   if(pos.length)add(I.order,`<b>${pos.length} purchase order${pos.length===1?'':'s'} coming in</b>${due.length?` — ${due.length} due now`:''}`,'Receive','data-route="orders"');
   {const su=typeof poSupplierUpdatesCount==='function'?poSupplierUpdatesCount():0;if(su)add(I.inbox,`<b>${su} purchase order${su===1?'':'s'} updated by the supplier</b> — check quantities, dates and shipping`,'Review','data-route="orders"');}
@@ -2480,7 +2482,7 @@ function ssBuildFlows(){const inc={},out={},incPO={},eta={};const add=(m,loc,id,
     if(st==='approved')add(out,t.from_location,l.item_id,l.qty_requested||0);
     else if(st==='in_transit'||st==='partially_received')add(out,t.from_location,l.item_id,rem);
   });});
-  (S.orders||[]).forEach(o=>{if(o.status==='placed'||o.status==='shipped'){(o.lines||[]).forEach(l=>{add(incPO,o.location_id,l.item_id,l.qty||0);const k=o.location_id+'__'+l.item_id;if(o.expected_on&&(!eta[k]||o.expected_on<eta[k]))eta[k]=o.expected_on;});}});
+  (S.orders||[]).forEach(o=>{if(poOpenSt(o.status)){(o.lines||[]).forEach(l=>{add(incPO,o.location_id,l.item_id,poRemQ(l));const k=o.location_id+'__'+l.item_id;if(o.expected_on&&(!eta[k]||o.expected_on<eta[k]))eta[k]=o.expected_on;});}});
   return {inc,out,incPO,eta};}
 /* pure calculation + classification (unit-tested by ssSelfTest) */
 function ssCalc(x,cfg){
@@ -2612,7 +2614,7 @@ function piData(){const from=piRange().toISOString();const dests=poLocs().map(l=
     if(o.status==='received'&&o.received_at){s.lead.push(days(o.created_at,o.received_at));if(o.expected_on){s.timed++;if(String(o.received_at).slice(0,10)<=o.expected_on)s.ontime++;}
       (o.lines||[]).forEach(l=>{if(!catOk(item(l.item_id))||l.added_on_receipt)return;const oq=poOrdQ(l);s.ord+=oq;s.rec+=Math.min(oq,recvQty(o,l.item_id));});}
     (o.lines||[]).forEach(l=>{if(l.supplier_qty!=null&&+l.supplier_qty!==poOrdQ(l))s.disc++;});
-    if(o.status==='placed'||o.status==='shipped'){s.open++;s.openV+=spendOf(o);}});
+    if(poOpenSt(o.status)){s.open++;s.openV+=spendOf(o);}});
   const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
   const scores=Object.values(sup).map(s=>({...s,sup:supplier(s.id),avgLead:avg(s.lead),onTime:s.timed?s.ontime/s.timed:null,fill:s.ord?s.rec/s.ord:null})).sort((a,b)=>b.spend-a.spend);
   const months=[];{const d=new Date();d.setDate(1);for(let i=11;i>=0;i--){const x=new Date(d.getFullYear(),d.getMonth()-i,1);months.push(x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0'));}}
@@ -2625,7 +2627,7 @@ function piData(){const from=piRange().toISOString();const dests=poLocs().map(l=
     const it=item(id);if(!catOk(it))return null;return {it,prev:p,last:a,ch:(a.cost-p.cost)/p.cost};}).filter(x=>x&&Math.abs(x.ch)>=0.03&&String(x.last.at)>=from).sort((a,b)=>Math.abs(b.ch)-Math.abs(a.ch));
   const hubIds=(PI.dest?[PI.dest]:dests).filter(id=>!scoped()||mine(id));
   const lastSup={};sorted.forEach(o=>(o.lines||[]).forEach(l=>{lastSup[l.item_id]={sup:o.supplier_id,cost:+l.unit_cost||0};}));
-  const onOrder={};POs.filter(o=>(o.status==='placed'||o.status==='shipped')&&hubIds.includes(o.location_id)).forEach(o=>(o.lines||[]).forEach(l=>{onOrder[l.item_id]=(onOrder[l.item_id]||0)+(+l.qty||0);}));
+  const onOrder={};POs.filter(o=>poOpenSt(o.status)&&hubIds.includes(o.location_id)).forEach(o=>(o.lines||[]).forEach(l=>{onOrder[l.item_id]=(onOrder[l.item_id]||0)+poRemQ(l);}));
   const allLocs=visLocs();const natUse=id=>allLocs.reduce((a,l)=>a+monthlyAvg(l,id),0);
   const SAFE=21,TARGET=60;const buy=[],over=[];
   (S.items||[]).filter(it=>it.active!==false&&!nonStock(it)&&!poExclCat(it)&&catOk(it)&&lastSup[it.id]&&(!PI.sup||lastSup[it.id].sup===PI.sup)).forEach(it=>{
@@ -2637,7 +2639,7 @@ function piData(){const from=piRange().toISOString();const dests=poLocs().map(l=
     if(oo>0&&daily>0&&(oh+oo)/daily>180)over.push({it,sup:sp,oh,oo,use,cover:(oh+oo)/daily});
     else if(oo>0&&daily<=0)over.push({it,sup:sp,oh,oo,use,cover:null});});
   buy.sort((a,b)=>(a.cover-a.lead)-(b.cover-b.lead));over.sort((a,b)=>(b.cover==null?1e9:b.cover)-(a.cover==null?1e9:a.cover));
-  const spend=inPer.reduce((a,o)=>a+spendOf(o),0);const openPO=POs.filter(o=>o.status==='placed'||o.status==='shipped');
+  const spend=inPer.reduce((a,o)=>a+spendOf(o),0);const openPO=POs.filter(o=>poOpenSt(o.status));
   const allLead=[].concat(...scores.map(s=>s.lead));const tt=scores.reduce((a,s)=>a+s.timed,0),to=scores.reduce((a,s)=>a+s.ontime,0),ord=scores.reduce((a,s)=>a+s.ord,0),rec=scores.reduce((a,s)=>a+s.rec,0);
   const late=openPO.filter(o=>o.expected_on&&o.expected_on<today());
   return {inPer,POs,scores,months,bySupMonth,byCat,byItem,priceCh,buy,over,spend,openPO,openV:openPO.reduce((a,o)=>a+spendOf(o),0),late,
@@ -4677,7 +4679,7 @@ function vDash(v){
   const transitList=visT.filter(t=>t.status==='in_transit'||t.status==='partially_received');
   const transitVal=transitList.reduce((s,t)=>s+trTransit(t),0);
   const disc=visT.filter(t=>trShortU(t)>0&&t.status==='received');
-  const inc=S.orders.filter(o=>(!scoped()||mine(o.location_id))&&(o.status==='placed'||o.status==='shipped'));
+  const inc=S.orders.filter(o=>(!scoped()||mine(o.location_id))&&poOpenSt(o.status));
   const recent=visT.slice(0,6);
   const who=(S.profiles.find(p=>p.id===(ME&&ME.id))||{});const fname=String(who.full_name||who.email||'there').split(' ')[0].split('@')[0];
   const hr=new Date().getHours();const daypart=hr<12?'morning':hr<17?'afternoon':'evening';
@@ -6034,7 +6036,7 @@ function oTabsHtml(){const vis=S.orders.filter(o=>!scoped()||mine(o.location_id)
   const b=(k,l)=>`<button class="rep-tab ${oTab===k?'active':''}" data-otab="${k}">${l} <span class="badge-count" style="margin-left:4px">${n(k)}</span></button>`;
   return `<div class="rep-tabs no-print" style="margin:18px 0 0">${b('open','Open')}${b('completed','Completed')}${b('cancelled','Cancelled')}</div>`;}
 function vOrders(v){
-  const inc=S.orders.filter(o=>poMine(o.location_id)&&(o.status==='placed'||o.status==='shipped')).sort((a,b)=>new Date(a.expected_on)-new Date(b.expected_on));
+  const inc=S.orders.filter(o=>poMine(o.location_id)&&poOpenSt(o.status)).sort((a,b)=>new Date(a.expected_on)-new Date(b.expected_on));
   v.innerHTML=`<div class="banner info">${svg(I.order,17)}<div>Purchase orders and their expected arrival.</div></div>
     ${inc.length?`<div class="section-head"><h2>Incoming — ${inc.length}</h2></div><div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr))">${inc.map(o=>{const n=daysUntil(o.expected_on);return `<div class="tile ${n!==null&&n<0?'crit':'transit'}" style="cursor:pointer" data-order="${o.id}"><div class="lbl">${svg(I.truck,14)} ${o.code} · ${loc(o.location_id).code}</div><div class="val tnum" style="font-size:20px">${etaText(o.expected_on)}</div><div class="meta">${oPill(o.status,o)} · ${oValTxt(o,true)}</div></div>`;}).join('')}</div>`:''}
     ${oTabsHtml()}<div class="toolbar" style="margin-top:14px"><div class="search">${svg(I.search,16)}<input id="q" placeholder="Search order, supplier…" value="${esc(oSearch)}"></div><div class="spacer"></div>${can('order.create')&&canPO()?`<button class="btn" id="po-tpl">${svg(I.receipt,16)} Download template</button><button class="btn" id="po-upl">${svg(I.box,16)} Upload filled</button><input type="file" id="po-uplf" accept=".csv,text/csv,.xlsx,.xls" hidden>`:''}${can('order.create')&&canPO()?`<button class="btn primary" data-act="new-order">${svg(I.plus,16)} New purchase order</button>`:''}</div><div id="list"></div>`;
@@ -6091,8 +6093,8 @@ function poSupplierPanel(o){if(!('supplier_token' in o))return '';const L=(o.lin
   return `<div class="card pad" style="margin-bottom:12px;${poSupNew(o)?'border:2px solid var(--accent)':''}">
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${svg(I.supplier||I.truck,16)} Supplier’s confirmation</b>${spPill(o.supplier_status)}${poSupNew(o)?'<span class="pill p-req">New update</span>':''}<div class="spacer"></div>
       <span style="font-size:12px;color:var(--muted)">${o.supplier_updated_at?'Updated '+fmtDT(o.supplier_updated_at):o.supplier_viewed_at?'Opened by supplier '+fmtDT(o.supplier_viewed_at):'Supplier hasn’t opened it yet'}</span>
-      <button class="btn sm" data-osuplink="${o.id}" title="Copy the supplier’s private link">${svg(I.receipt,13)} Copy supplier link</button>${natX('po.approve')?`<button class="btn sm" data-osupnew="${o.id}" title="Make a new link — the old one stops working">New link</button>`:''}${natX('po.approve')&&o.supplier_status==='shipped'&&['placed','shipped'].includes(o.status)?`<button class="btn sm" data-osupunlock="${o.id}" title="Let the supplier change the order again">Unlock for supplier</button>`:''}</div>
-    ${o.supplier_status==='shipped'&&['placed','shipped'].includes(o.status)?`<div class="hint" style="margin-top:4px">${svg(I.lock||I.info,12)} Locked for the supplier — they marked it Shipped.</div>`:''}
+      <button class="btn sm" data-osuplink="${o.id}" title="Copy the supplier’s private link">${svg(I.receipt,13)} Copy supplier link</button>${natX('po.approve')?`<button class="btn sm" data-osupnew="${o.id}" title="Make a new link — the old one stops working">New link</button>`:''}${natX('po.approve')&&o.supplier_status==='shipped'&&poOpenSt(o.status)?`<button class="btn sm" data-osupunlock="${o.id}" title="Let the supplier change the order again">Unlock for supplier</button>`:''}</div>
+    ${o.supplier_status==='shipped'&&poOpenSt(o.status)?`<div class="hint" style="margin-top:4px">${svg(I.lock||I.info,12)} Locked for the supplier — they marked it Shipped.</div>`:''}
     ${any?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px;font-size:13px">
       ${[['Shipped',fmtDate(o.supplier_shipped_on)],['Estimated arrival',fmtDate(o.supplier_eta)],['BOL number',o.bol_number||'—'],['Container',o.container_number||'—'],['Supplier invoice',o.supplier_invoice_no||'—']].map(([k,v])=>`<div><div style="font-size:11px;color:var(--muted)">${k}</div><b>${esc(v||'—')}</b></div>`).join('')}</div>
       ${o.supplier_note?`<div style="margin-top:8px;font-size:13px;white-space:pre-line"><span style="color:var(--muted)">Supplier note:</span> ${esc(o.supplier_note)}</div>`:''}
@@ -6136,7 +6138,7 @@ async function poDocsLoad(o){const box=document.getElementById('po-docs-'+o.id);
 /* items the supplier asked to add (migration 142): accept adds them to the order */
 async function poExtrasLoad(o){const box=document.getElementById('po-extras-'+o.id);if(!box)return;
   const{data,error}=await sb.from('po_extra_requests').select('*').eq('po_id',o.id).order('requested_at');if(error||!(data||[]).length){box.innerHTML='';return;}
-  const can=(natX('po.approve')||(ME&&o.created_by===ME.id))&&['placed','shipped'].includes(o.status);const cur=poCurOf(o);
+  const can=(natX('po.approve')||(ME&&o.created_by===ME.id))&&poOpenSt(o.status);const cur=poCurOf(o);
   box.innerHTML=`<div class="banner info" style="margin-top:10px;display:block"><b>${svg(I.plus,15)} Supplier asked to send items that aren’t on the order</b> — they can’t be sent unless accepted.
     <div class="tablewrap" style="margin-top:6px"><table style="min-width:0"><thead><tr><th>Item</th><th class="num">Boxes</th><th class="num">Price / pkt</th><th>Status</th><th></th></tr></thead><tbody>${data.map(r=>{const it=r.item_id?item(r.item_id):null;return `<tr><td>${esc(r.sku||r.barcode||'')} ${esc(r.name||'')}${it&&it.id?`<div style="font-size:11px;color:var(--muted)">→ ${esc(it.name)}</div>`:'<div style="font-size:11px;color:var(--warn)">not in the catalogue</div>'}</td><td class="num tnum">${r.boxes??(r.packets!=null?r.packets+' pkts':'—')}</td><td class="num tnum">${r.price_fx!=null?fxMoney(r.price_fx,cur):'—'}</td><td>${r.status==='pending'?'<span class="pill p-req">Waiting</span>':r.status==='accepted'?'<span class="pill p-done">Accepted</span>':'<span class="pill p-cancel">Declined</span>'}</td><td style="white-space:nowrap">${r.status==='pending'&&can?`<button class="btn sm primary" data-pxa="${r.id}">Accept</button> <button class="btn sm" data-pxd="${r.id}">Decline</button>`:''}</td></tr>`;}).join('')}</tbody></table></div></div>`;
   box.querySelectorAll('[data-pxa]').forEach(b=>b.onclick=()=>{const r=data.find(x=>x.id===b.dataset.pxa);
@@ -6159,16 +6161,16 @@ function openOrder(id){
   let act='';
   if(o.status==='cancelled'&&hasX('reverse'))act=`<button class="btn" style="color:var(--crit);border-color:var(--crit)" data-opurge="${o.id}">${svg(I.x,15)} Delete permanently</button>`;
   if(o.status==='placed'&&canRecvOrder(o))act=`<button class="btn" data-oship="${o.id}">Mark shipped</button><button class="btn primary" data-orecv="${o.id}">${svg(I.box,16)} Receive</button>`;
-  else if(o.status==='shipped'&&canRecvOrder(o))act=`<button class="btn primary" data-orecv="${o.id}">${svg(I.box,16)} Receive into ${loc(o.location_id).code}</button>`;
-  else if((o.status==='placed'||o.status==='shipped')&&scoped()&&!mine(o.location_id))act=`<span class="lock">${svg(I.lock,14)} ${loc(o.location_id).code} receives</span>`;
-  if((o.status==='placed'||o.status==='shipped')&&(!scoped()||mine(o.location_id))&&!HELPER){const nd=(o.lines||[]).filter(l=>(l.supplier_use_by||[]).length).length;act=`<button class="btn" data-ouseby="${o.id}" title="Use-by / best-before dates the supplier gave for this delivery">${svg(I.hourglass||I.calendar,15)} Supplier use-by${nd?` (${nd}/${(o.lines||[]).length})`:''}</button>`+act;}
+  else if((o.status==='shipped'||o.status==='partially_received')&&canRecvOrder(o))act=`<button class="btn primary" data-orecv="${o.id}">${svg(I.box,16)} ${o.status==='partially_received'?'Receive next delivery':'Receive into '+loc(o.location_id).code}</button>`;
+  else if(poOpenSt(o.status)&&scoped()&&!mine(o.location_id))act=`<span class="lock">${svg(I.lock,14)} ${loc(o.location_id).code} receives</span>`;
+  if(poOpenSt(o.status)&&(!scoped()||mine(o.location_id))&&!HELPER){const nd=(o.lines||[]).filter(l=>(l.supplier_use_by||[]).length).length;act=`<button class="btn" data-ouseby="${o.id}" title="Use-by / best-before dates the supplier gave for this delivery">${svg(I.hourglass||I.calendar,15)} Supplier use-by${nd?` (${nd}/${(o.lines||[]).length})`:''}</button>`+act;}
   if(ROLE==='super_admin'&&['shipped','cancelled'].includes(o.status))act+=`<button class="btn" style="color:var(--crit);border-color:var(--crit)" data-odel="${o.id}">${svg(I.x,15)} Delete</button>`;
   if(o.status==='placed'&&(can('order.create')||poRaiser())&&poMine(o.location_id))act+=`<button class="btn" data-oedit="${o.id}">${svg(I.edit||I.settings,15)} Edit</button><button class="btn" style="color:var(--crit);border-color:var(--crit)" data-odel="${o.id}">${svg(I.x,15)} Delete</button>`;
   else if((o.status==='shipped'||o.status==='received')&&(!scoped()||mine(o.location_id))&&!o.reversed_at)act+=`<span class="lock" style="font-size:11.5px">${svg(I.lock,13)} Locked — ${o.status}</span>`;
   if(hasX('reverse')&&o.status==='received'&&!o.reversed_at)act+=`<button class="btn" style="color:var(--crit);border-color:var(--crit)" data-oreverse="${o.id}">${svg(I.alert,15)} Reverse</button>`;
   const body=`${o.reversed_at?`<div class="banner crit">${svg(I.alert,17)}<div><b>Reversed</b> on ${fmtDate(o.reversed_at)}${o.reverse_reason?` — ${esc(o.reverse_reason)}`:''}. Stock was removed and pushed to Square.</div></div>`:''}${o.status!=='received'?`<div class="banner transit">${svg(I.calendar,17)}<div><b>Expected ${fmtDate(o.expected_on)}</b> — ${etaText(o.expected_on)}. ${oValTxt(o)} to ${esc(loc(o.location_id).name)}.</div></div>`:`<div class="banner info">${svg(I.check,17)}<div>Received into ${esc(loc(o.location_id).name)}.</div></div>`}
     <div class="card pad" style="margin-bottom:16px"><dl class="kv"><dt>Supplier</dt><dd>${esc(supplier(o.supplier_id).name)}</dd><dt>Status</dt><dd>${oPill(o.status,o)}</dd><dt>Destination</dt><dd>${esc(loc(o.location_id).name)}</dd><dt>Placed by</dt><dd>${esc(pname(o.created_by))}</dd></dl>${o.notes?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);font-size:13px;color:var(--muted)">${esc(o.notes)}</div>`:''}</div>
-    ${qtyStrip('Ordered',qtyTot((o.lines||[]).map(l=>[item(l.item_id),l.qty])))}${o.status==='received'&&(o.lines||[]).some(l=>l.qty_received!=null)?qtyStrip('Received',qtyTot((o.lines||[]).map(l=>[item(l.item_id),l.qty_received]))):''}
+    ${qtyStrip('Ordered',qtyTot((o.lines||[]).map(l=>[item(l.item_id),l.qty])))}${(o.status==='received'||o.status==='partially_received')&&(o.lines||[]).some(l=>+l.qty_received>0)?qtyStrip('Received',qtyTot((o.lines||[]).map(l=>[item(l.item_id),+l.qty_received||0]))):''}${o.status==='partially_received'?qtyStrip('Still to come',qtyTot((o.lines||[]).map(l=>[item(l.item_id),poRemQ(l)]))):''}${(()=>{const gr=(S.receipts||[]).filter(r=>r.reference===o.code).sort((a,b)=>String(a.received_on||a.created_at||'').localeCompare(String(b.received_on||b.created_at||'')));return gr.length>1||o.status==='partially_received'?`<div class="card pad" style="margin:0 0 12px"><div style="font-weight:700;font-size:13px;margin-bottom:6px">${svg(I.truck,14)} Deliveries received (${gr.length})</div>${gr.map((r,i)=>`<div style="font-size:13px;padding:3px 0">${i+1}. <span class="doclink mono">${esc(r.code)}</span> · ${fmtDate(r.received_on||r.created_at)}</div>`).join('')||'<div style="font-size:13px;color:var(--muted)">None yet.</div>'}</div>`:'';})()}
     <div class="tablewrap"><table style="min-width:0"><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Cost</th><th class="num">Total</th></tr></thead><tbody>${rows}</tbody></table></div>
     <details style="margin-top:10px"${(o.lines||[]).length<=60?' open':''}><summary style="cursor:pointer;font-weight:700;font-size:13px">Boxes by category</summary>${catSummaryHtml((o.lines||[]).map(l=>{const it=item(l.item_id);return {it,boxes:ppc(it)?Math.round(l.qty/ppc(it)*100)/100:0,pk:+l.qty||0};}),true)}</details>`;
   // send to the supplier: PDF, Excel, or email through the system
@@ -6266,7 +6268,7 @@ async function stockCtx(locId,force){if(!locId)return {};const c=CTX[locId];if(c
   if(!ok){const hub=isHub(locId);
     Object.keys(S.stock||{}).forEach(k=>{const i=k.indexOf('__');if(k.slice(0,i)===locId)(m[k.slice(i+2)]=m[k.slice(i+2)]||{oh:0,inc:0,u6:0}).oh=+S.stock[k]||0;});
     Object.entries(S.win||{}).forEach(([k,w])=>{const i=k.indexOf('__');if(!hub&&k.slice(0,i)!==locId)return;const id=k.slice(i+2);(m[id]=m[id]||{oh:0,inc:0,u6:0}).u6+=(+w.u180||0);});
-    (S.orders||[]).filter(o=>o.location_id===locId&&(o.status==='placed'||o.status==='shipped')).forEach(o=>(o.lines||[]).forEach(l=>{(m[l.item_id]=m[l.item_id]||{oh:0,inc:0,u6:0}).inc+=(+l.qty||0);}));
+    (S.orders||[]).filter(o=>o.location_id===locId&&poOpenSt(o.status)).forEach(o=>(o.lines||[]).forEach(l=>{(m[l.item_id]=m[l.item_id]||{oh:0,inc:0,u6:0}).inc+=poRemQ(l);}));
     (S.transfers||[]).filter(t=>t.to_location===locId&&['requested','approved','picked','in_transit','partially_received'].includes(t.status)).forEach(t=>(t.lines||[]).forEach(l=>{const q=['requested','approved'].includes(t.status)?(+l.qty_requested||0):t.status==='picked'?(+l.qty_picked||0):Math.max(0,(+l.qty_dispatched||0)-(+l.qty_received||0));(m[l.item_id]=m[l.item_id]||{oh:0,inc:0,u6:0}).inc+=q;}));}
   CTX[locId]={at:Date.now(),map:m};return m;}
 const ctxBx=(pk,it)=>{const n=ppc(it);return n?Math.round(pk/n*10)/10:Math.round(pk);};
@@ -7751,7 +7753,7 @@ async function openUndoDeletedStocktakes(){
 let rcSearch='';
 function vReceipts(v){
   // outstanding things to receive INTO the user's centre(s)
-  const poDue=S.orders.filter(o=>(!scoped()||mine(o.location_id))&&(o.status==='placed'||o.status==='shipped')).sort((a,b)=>new Date(a.expected_on||0)-new Date(b.expected_on||0));
+  const poDue=S.orders.filter(o=>(!scoped()||mine(o.location_id))&&poOpenSt(o.status)).sort((a,b)=>new Date(a.expected_on||0)-new Date(b.expected_on||0));
   const trDue=S.transfers.filter(t=>(!scoped()||mine(t.to_location))&&(t.status==='in_transit'||t.status==='partially_received')).sort((a,b)=>new Date(a.dispatched_at||0)-new Date(b.dispatched_at||0));
   const dueBlock=(poDue.length||trDue.length)?`<div class="section-head"><h2>${svg(I.truck,17)} To receive</h2><div class="spacer"></div><span style="font-size:12.5px;color:var(--muted)">${poDue.length} order(s) · ${trDue.length} transfer(s)</span></div>
     <div class="tablewrap"><table><thead><tr><th>Type</th><th>Ref</th><th>From / Supplier</th><th>Into</th><th>Expected</th><th class="num">Value</th><th></th></tr></thead><tbody>
@@ -8574,7 +8576,7 @@ async function cancelAdjust(id){const req=(S.adjReq||[]).find(r=>r.id===id);cons
 /* Suppliers */
 function vSuppliers(v){
   const ed=can('supplier.manage');
-  v.innerHTML=`<div class="toolbar"><div class="spacer"></div>${ed?`<button class="btn primary" data-act="new-supplier">${svg(I.plus,16)} Add supplier</button>`:''}</div><div class="tablewrap"><table><thead><tr><th>Supplier</th><th>Country</th><th>Contact</th><th class="num">Lead time</th><th class="num">Open orders</th>${ed?'<th></th>':''}</tr></thead><tbody>${S.suppliers.map(s=>{const open=S.orders.filter(o=>o.supplier_id===s.id&&(o.status==='placed'||o.status==='shipped')).length;const mail=s.email||s.contact||'';return `<tr><td style="font-weight:600">${esc(s.name)}</td><td style="color:var(--muted)">${esc(s.country||'—')}</td><td style="font-size:12.5px;color:var(--muted)">${s.contact_name?`<b style="color:var(--ink)">${esc(s.contact_name)}</b><br>`:''}<span class="mono" style="font-size:12px">${esc(mail||'—')}</span>${s.phone?`<div>${esc(s.phone)}</div>`:''}${!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(mail).trim())?'<div style="color:var(--warn);font-size:11.5px">No email — orders can’t be emailed</div>':''}</td><td class="num tnum">${s.lead_days||'—'} days</td><td class="num tnum">${open}</td>${ed?`<td style="text-align:right"><button class="btn sm" data-sued="${s.id}">Edit</button></td>`:''}</tr>`;}).join('')}</tbody></table></div>`;
+  v.innerHTML=`<div class="toolbar"><div class="spacer"></div>${ed?`<button class="btn primary" data-act="new-supplier">${svg(I.plus,16)} Add supplier</button>`:''}</div><div class="tablewrap"><table><thead><tr><th>Supplier</th><th>Country</th><th>Contact</th><th class="num">Lead time</th><th class="num">Open orders</th>${ed?'<th></th>':''}</tr></thead><tbody>${S.suppliers.map(s=>{const open=S.orders.filter(o=>o.supplier_id===s.id&&poOpenSt(o.status)).length;const mail=s.email||s.contact||'';return `<tr><td style="font-weight:600">${esc(s.name)}</td><td style="color:var(--muted)">${esc(s.country||'—')}</td><td style="font-size:12.5px;color:var(--muted)">${s.contact_name?`<b style="color:var(--ink)">${esc(s.contact_name)}</b><br>`:''}<span class="mono" style="font-size:12px">${esc(mail||'—')}</span>${s.phone?`<div>${esc(s.phone)}</div>`:''}${!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(mail).trim())?'<div style="color:var(--warn);font-size:11.5px">No email — orders can’t be emailed</div>':''}</td><td class="num tnum">${s.lead_days||'—'} days</td><td class="num tnum">${open}</td>${ed?`<td style="text-align:right"><button class="btn sm" data-sued="${s.id}">Edit</button></td>`:''}</tr>`;}).join('')}</tbody></table></div>`;
   v.querySelectorAll('[data-sued]').forEach(b=>b.onclick=()=>newSupplier(S.suppliers.find(x=>x.id===b.dataset.sued)));
 }
 function newSupplier(s){
@@ -11944,13 +11946,14 @@ function poReceiveUpload(o,file,hub){
 }
 function doReceiveOrder(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
   const hub=isHub(o.location_id);
-  PL={};PLMAX={};PLSUG={};(o.lines||[]).forEach(l=>{const it=item(l.item_id);plInit(l.item_id,pk2boxWhole(+l.qty||0,it),areaOf(o.location_id,l.item_id),aisleOf(o.location_id,l.item_id));
+  PL={};PLMAX={};PLSUG={};const part=o.status==='partially_received'||(o.lines||[]).some(l=>+l.qty_received>0);(o.lines||[]).forEach(l=>{const it=item(l.item_id);plInit(l.item_id,pk2boxWhole(poRemQ(l),it),areaOf(o.location_id,l.item_id),aisleOf(o.location_id,l.item_id));
     const ds=(l.supplier_use_by||[]).filter(Boolean).map(d=>String(d).slice(0,10));if(ds.length){PLSUG[l.item_id]=ds.map(d=>({d,src:'supplier'}));if(ds.length===1&&PL[l.item_id]&&PL[l.item_id][0])PL[l.item_id][0].exp=ds[0];}});
   const draft=rasRestore('order',id,plApplyDraft('order',id));
-  const lineRows=(o.lines||[]).map(l=>{const it=item(l.item_id);const oBox=pk2boxWhole(+l.qty||0,it);return `<div class="card por-card" data-poritem="${l.item_id}" data-pitem="${l.item_id}" data-porq="${esc((it.name+' '+(it.sku||'')+' '+(it.barcode||'')).toLowerCase())}" style="padding:10px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><div style="font-weight:600;font-size:13px"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div>${l.added_on_receipt?`<div style="font-size:11.5px;color:var(--accent-ink,#0b6b63);font-weight:600">${svg(I.plus,12)} Added while receiving — not on the original order <button type="button" class="lnk" data-poradx="${l.id}" style="font-size:11.5px;color:var(--crit);margin-left:6px">Remove</button></div>`:''}</div><div style="display:flex;gap:12px;align-items:flex-start"><div style="text-align:right"><div class="cap">Cost / packet ($)</div><input type="number" min="0" step="0.01" inputmode="decimal" data-rcost="${l.item_id}" value="${(+l.unit_cost||0).toFixed(2)}" title="Actual cost per packet on the supplier invoice" style="width:92px;padding:6px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink);text-align:right;font-weight:600"></div><div style="text-align:right"><div class="cap">Ordered</div><div class="tnum" style="font-weight:600">${oBox} bx</div><div style="font-size:9px;color:var(--faint)">${+l.qty||0} pk</div></div></div></div><div id="pl-${l.item_id}" style="margin-top:6px"></div></div>`;}).join('');
+  const lineRows=(o.lines||[]).map(l=>{const it=item(l.item_id);const oBox=pk2boxWhole(poRemQ(l),it);const inBox=pk2boxWhole(+l.qty_received||0,it);return `<div class="card por-card" data-poritem="${l.item_id}" data-pitem="${l.item_id}" data-porq="${esc((it.name+' '+(it.sku||'')+' '+(it.barcode||'')).toLowerCase())}" style="padding:10px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><div style="font-weight:600;font-size:13px"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div>${l.added_on_receipt?`<div style="font-size:11.5px;color:var(--accent-ink,#0b6b63);font-weight:600">${svg(I.plus,12)} Added while receiving — not on the original order <button type="button" class="lnk" data-poradx="${l.id}" style="font-size:11.5px;color:var(--crit);margin-left:6px">Remove</button></div>`:''}</div><div style="display:flex;gap:12px;align-items:flex-start"><div style="text-align:right"><div class="cap">Cost / packet ($)</div><input type="number" min="0" step="0.01" inputmode="decimal" data-rcost="${l.item_id}" value="${(+l.unit_cost||0).toFixed(2)}" title="Actual cost per packet on the supplier invoice" style="width:92px;padding:6px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink);text-align:right;font-weight:600"></div><div style="text-align:right"><div class="cap">${part?'Still to come':'Ordered'}</div><div class="tnum" style="font-weight:600">${oBox} bx</div><div style="font-size:9px;color:var(--faint)">${part?`${inBox} bx already in · ${pk2boxWhole(+l.qty||0,it)} ordered`:`${+l.qty||0} pk`}</div></div></div></div><div id="pl-${l.item_id}" style="margin-top:6px"></div></div>`;}).join('');
   modal('Receive '+o.code,'Into '+loc(o.location_id).name,`${rasDraftBanner(draft)}<div class="banner info">${svg(I.box,17)}<div>Enter what arrived <b>in boxes</b> for each item, with its <b>best-before</b> date (the supplier’s dates are in the drop-down when entered on the PO)${hub?', <b>store area</b> and <b>aisle #</b> (all required)':' (required) and, if you like, the <b>store area</b> and <b>aisle #</b> (optional)'}, and the <b>cost per packet</b> from the supplier invoice. Split a line across several areas or dates with <b>+ Add location / best-before</b>.</div></div>${plBulkDateHtml()}
     <div class="por-find"><div class="search" style="flex:1;max-width:none">${svg(I.search,16)}<input id="por-scan" placeholder="Scan a barcode, or search name / code" autocomplete="off"></div>${('BarcodeDetector' in window)?`<button type="button" class="btn" id="por-cam">${svg(I.box,16)} Camera</button>`:''}</div>${rcvFilterHtml()}
-    <div class="por-tools"><button type="button" class="btn sm" id="por-add" title="The delivery has an item that isn’t on this order">${svg(I.plus,14)} Add item not on the order</button><span>Receiving a big order?</span><button type="button" class="btn sm" id="por-dl">${svg(I.receipt,14)} Download template</button><button type="button" class="btn sm" id="por-up">${svg(I.box,14)} Upload filled</button><input type="file" id="por-file" accept=".csv,text/csv,.xlsx,.xls" hidden></div>${lineRows}<div class="field" style="margin-top:12px"><label>Comment (optional — saved to the audit trail)</label><textarea id="po-rnote" rows="2" placeholder="e.g. all cartons received in good condition; 1 pack expired, set aside">${draft&&draft.note?esc(draft.note):''}</textarea></div>`,`<button class="btn" data-close>Cancel</button><button class="btn" id="go-draft">${svg(I.receipt,15)} Save &amp; finish later</button><button class="btn primary" id="go">${svg(I.check,16)} Confirm receipt</button>`,'full form');
+    <div class="por-tools"><button type="button" class="btn sm" id="por-add" title="The delivery has an item that isn’t on this order">${svg(I.plus,14)} Add item not on the order</button><span>Receiving a big order?</span><button type="button" class="btn sm" id="por-dl">${svg(I.receipt,14)} Download template</button><button type="button" class="btn sm" id="por-up">${svg(I.box,14)} Upload filled</button><input type="file" id="por-file" accept=".csv,text/csv,.xlsx,.xls" hidden></div>${lineRows}<div class="field" style="margin-top:12px"><label>Comment (optional — saved to the audit trail)</label><textarea id="po-rnote" rows="2" placeholder="e.g. all cartons received in good condition; 1 pack expired, set aside">${draft&&draft.note?esc(draft.note):''}</textarea></div>
+    <div class="card pad" style="margin-top:10px;background:var(--surface-2)"><label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;cursor:pointer"><input type="checkbox" id="po-final" style="margin-top:3px"><span><b>This is the last delivery — close the order.</b><br><span style="font-size:12.5px;color:var(--muted)">Leave unticked when more containers or deliveries are still coming: the order stays open as <b>Part received</b> and you receive the rest later${part?'':' (each delivery gets its own goods receipt)'}. It closes by itself once everything ordered has arrived.</span></span></label></div>`,`<button class="btn" data-close>Cancel</button><button class="btn" id="go-draft">${svg(I.receipt,15)} Save &amp; finish later</button><button class="btn primary" id="go">${svg(I.check,16)} Confirm receipt</button>`,'full form');
   (o.lines||[]).forEach(l=>plRender(l.item_id,o.location_id,hub));
   rasCostsApply(draft);
   rasStart('order',id,o.location_id,(o.lines||[]).map(l=>l.item_id),'po-rnote',()=>doReceiveOrder(id));
@@ -11966,18 +11969,20 @@ function doReceiveOrder(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
   document.getElementById('por-up').onclick=()=>document.getElementById('por-file').click();
   document.getElementById('por-file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)poReceiveUpload(o,f,hub);};
   document.getElementById('go').onclick=async()=>{const note=(document.getElementById('po-rnote')||{}).value||'';
-    if(rcvStop({hub,lines:(o.lines||[]).map(l=>({key:l.item_id,max:pk2boxWhole(+l.qty||0,item(l.item_id)),maxLbl:'ordered',cost:true}))}))return;
+    if(rcvStop({hub,lines:(o.lines||[]).map(l=>({key:l.item_id,max:pk2boxWhole(poRemQ(l),item(l.item_id)),maxLbl:part?'still to come':'ordered',cost:true}))}))return;
+    const fin=!!(document.getElementById('po-final')||{}).checked;
     const finish=async()=>{
       await rasStop();
       const recv=(o.lines||[]).map(l=>{const ce=document.querySelector('[data-rcost="'+l.item_id+'"]');const cost=ce&&ce.value.trim()!==''?Math.max(0,+ce.value):+l.unit_cost||0;const it=item(l.item_id);const c=plCollect(l.item_id,hub);
         return {item:l.item_id,qty:box2pk(c.qty,it),cost,locs:(c.rows||[]).map(r=>({area:r.area||'',aisle:r.aisle||'',qty:box2pk(+r.qty||0,it)})).filter(r=>r.qty>0)};});
       // stock + where it was put away, in ONE step (migration 120) — falls back to the older two-step way
       let oneStep=true;let okR;
-      {const pr=await sb.rpc('receive_order_with_locations',{p_id:id,p_note:note.trim()||null,p_recv:recv});
+      {const pr=await sb.rpc('receive_order_with_locations',{p_id:id,p_note:note.trim()||null,p_recv:recv,p_final:fin});
+        if(pr.error&&/p_final|receive_order_with_locations\(|best candidate|no function matches/i.test(pr.error.message||'')){toast('Run 145_po_partial_receipt.sql in Supabase to receive orders in parts',true);return;}
         if(pr.error&&/receive_order_with_locations|schema cache|does not exist/i.test(pr.error.message||''))oneStep=false;
         else if(pr.error){toast(pr.error.message||'Receiving failed',true);return;}
-        else{okR=true;closeOverlay();toast('Order received');sb.functions.invoke('square-push',{body:{location_id:o.location_id,item_ids:(o.lines||[]).map(l=>l.item_id)}}).catch(()=>{});refreshOps([o.location_id]);}}
-      if(!oneStep){okR=await callRpc('receive_order',{p_id:id,p_note:note.trim()||null,p_recv:recv.map(({locs,...r})=>r)},'Order received',{location_id:o.location_id,item_ids:(o.lines||[]).map(l=>l.item_id)});if(okR===undefined)return;}
+        else{okR=true;closeOverlay();{const all=(o.lines||[]).every(l=>{const c=plCollect(l.item_id,hub);return box2pk(c.qty,item(l.item_id))>=poRemQ(l);});toast(fin||all?'Order received':'Delivery saved — '+o.code+' stays open as Part received');}sb.functions.invoke('square-push',{body:{location_id:o.location_id,item_ids:(o.lines||[]).map(l=>l.item_id)}}).catch(()=>{});refreshOps([o.location_id]);}}
+      if(!oneStep){okR=await callRpc('receive_order',{p_id:id,p_note:note.trim()||null,p_recv:recv.map(({locs,...r})=>r),p_final:fin},'Order received',{location_id:o.location_id,item_ids:(o.lines||[]).map(l=>l.item_id)});if(okR===undefined)return;}
       const locPrimary=[],binRows=[],batchOps=[];
       for(const l of (o.lines||[])){const it=item(l.item_id);const c=plCollect(l.item_id,hub);if(!c.rows.length)continue;const prim=c.rows.slice().sort((a,b)=>(+b.qty||0)-(+a.qty||0))[0];if(prim&&(prim.area||prim.aisle))locPrimary.push({item:l.item_id,area:prim.area||'',aisle:prim.aisle||''});c.rows.forEach(r=>{const pk=box2pk(+r.qty||0,it);binRows.push({item:l.item_id,area:r.area||'',aisle:r.aisle||'',qty:pk});batchOps.push({item:l.item_id,qty:pk,exp:r.exp});});}
       {const bbFail=[];for(const b of batchOps){if((+b.qty||0)<=0)continue;let er=null;try{({error:er}=await sb.rpc('batch_add',{p_loc:o.location_id,p_item:b.item,p_qty:+b.qty||0,p_expiry:b.exp,p_source:'po',p_ref:o.code}));}catch(e){er=e;}if(er){console.error('batch_add',er);bbFail.push({item:b.item,qty:b.qty,exp:b.exp,msg:er.message||String(er)});}}if(bbFail.length)bbFailReport(o.location_id,o.code,'po',bbFail);}
@@ -11985,8 +11990,11 @@ function doReceiveOrder(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
         await binReceiveLines(o.location_id,binRows);}catch(e){console.error('locations / bins',e);}}
       else{try{await loadBins();}catch(e){}}
       await plDeleteDraft('order',id);await loadBatches();};
-    const disc=plDiscrepancies((o.lines||[]).map(l=>({key:l.item_id,name:item(l.item_id).name,expected:pk2boxWhole(+l.qty||0,item(l.item_id))})));
-    if(disc.length)stackConfirm('Receiving doesn’t match the order',o.code,discrepancyHtml(disc),{okLabel:'Confirm anyway',cancelLabel:'Go back',danger:true,onOk:finish});
+    const disc=plDiscrepancies((o.lines||[]).map(l=>({key:l.item_id,name:item(l.item_id).name,expected:pk2boxWhole(poRemQ(l),item(l.item_id))})));
+    if(disc.length&&!fin){const rest=(o.lines||[]).filter(l=>{const c=plCollect(l.item_id,hub);return box2pk(c.qty,item(l.item_id))<poRemQ(l);}).length;
+      const over=(o.lines||[]).filter(l=>{const c=plCollect(l.item_id,hub);return box2pk(c.qty,item(l.item_id))>poRemQ(l);}).length;
+      stackConfirm(over?'More than ordered on some lines':'Part delivery',o.code,`<p style="margin:0 0 8px">${rest?`<b>${rest} item${rest===1?'':'s'}</b> still to come after this delivery. The order stays open as <b>Part received</b> so you can receive the next container later.`:''}${over?`<br><b style="color:var(--crit)">${over} item${over===1?' is':'s are'} more than still to come</b> — check the boxes.`:''}</p>${discrepancyHtml(disc)}<p style="font-size:12.5px;color:var(--muted);margin:8px 0 0">If nothing else is coming, go back and tick <b>This is the last delivery</b>.</p>`,{okLabel:'Save this delivery',cancelLabel:'Go back',danger:!!over,onOk:finish});}
+    else if(disc.length)stackConfirm('Receiving doesn’t match the order',o.code,discrepancyHtml(disc),{okLabel:'Confirm anyway',cancelLabel:'Go back',danger:true,onOk:finish});
     else finish();};
 }
 /* Super-admin reversal: posts a compensating correction, pushes affected locations to Square, logs it. */
