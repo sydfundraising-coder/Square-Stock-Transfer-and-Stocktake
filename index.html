@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.24-1';
+const APP_VERSION='2026.12.24-2';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1840,7 +1840,7 @@ async function boot(){
 
 /* =================== SUPPLIER PURCHASE-ORDER PAGE (migration 128 + Edge Function po-supplier) ===================
    Opened from the private link in the PO email: …/?supplier=<key>. No sign-in. */
-const SP_ST=[['','— choose —'],['acknowledged','Order received — acknowledged'],['confirmed','Confirmed — supplying in full'],['partial','Part supply — some quantities differ'],['shipped','Shipped'],['cannot_supply','Can’t supply this order']];
+const SP_ST=[['','— choose —'],['acknowledged','Order received — acknowledged'],['shipping','Shipping in parts (several containers)'],['confirmed','Confirmed — supplying in full'],['partial','Part supply — some quantities differ'],['shipped','Shipped'],['cannot_supply','Can’t supply this order']];
 async function supplierPortal(key){
   ['login','app'].forEach(id=>{const e=document.getElementById(id);if(e)e.hidden=true;});
   let root=document.getElementById('spPortal');if(!root){root=document.createElement('div');root.id='spPortal';document.body.appendChild(root);}
@@ -1905,6 +1905,70 @@ async function supplierPortal(key){
     else if(extra.length)stackConfirm('Items not on our order',file.name,xl+`<div class="hint" style="margin-top:8px">${matched} line${matched===1?'':'s'} updated from your sheet. Check everything, then press <b>Save &amp; send</b>.</div>`,{okLabel:'OK',okOnly:true});
     else toast(matched+' line'+(matched===1?'':'s')+' updated from your sheet — check, then Save & send');};
   window._spImport=spImportSheet;
+  /* ===== SHIPMENTS / CONTAINERS (migration 146) ===== */
+  let SE=null;     // the container being entered: {id, container, bol, shipped_on, eta, note, rows:{lineId:{boxes, ub}}}
+  const shipOn=()=>!!D.po.shipments_on;
+  const shipsDone=()=>(D.shipments||[]).filter(x=>x.status!=='draft');
+  const lineShipped=l=>+l.shipped_boxes||0;
+  const lineLeft=l=>Math.max(0,Math.round(((+l.qty_boxes||0)-lineShipped(l))*100)/100);
+  const shipBoxes=x=>(x.lines||[]).reduce((a,y)=>a+(+y.boxes||0),0);
+  const SHST={draft:['Draft — not sent yet','p-draft'],shipped:['Shipped','p-transit'],received:['Received by us','p-done']};
+  const shipCardHtml=()=>{if(!shipOn())return '';
+    const S2=D.shipments||[];const canEdit=!D.po.closed&&!D.po.supplier_complete;
+    const tbl=S2.length?`<div style="overflow:auto;margin-bottom:10px"><table><thead><tr><th>#</th><th>Container</th><th>BOL</th><th>Shipped</th><th>ETA</th><th class="num">Boxes</th><th>Status</th><th></th></tr></thead><tbody>${S2.map(x=>`<tr><td>${x.seq}</td><td style="font-family:monospace">${esc(x.container||'—')}</td><td style="font-family:monospace">${esc(x.bol||'—')}</td><td>${fmtDate(x.shipped_on)}</td><td>${fmtDate(x.eta)}</td><td class="num"><b>${Math.round(shipBoxes(x)*100)/100}</b></td><td><span class="pill ${(SHST[x.status]||['',''])[1]}">${(SHST[x.status]||[x.status])[0]}</span></td><td style="white-space:nowrap">${x.status==='draft'&&canEdit?`<button type="button" class="btn sm" data-shed="${x.id}">Continue</button> <button type="button" class="btn sm" data-shdel="${x.id}">Remove</button>`:`<button type="button" class="btn sm" data-shview="${x.id}">View</button>`}</td></tr>`).join('')}</tbody></table></div>`:'';
+    const left=D.lines.reduce((a,l)=>a+lineLeft(l),0);
+    const head=`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><h3 style="margin:0">Shipments / containers</h3><span style="font-size:12.5px;color:var(--muted)">${shipsDone().length} shipped · <b>${Math.round(left*100)/100}</b> boxes still to ship</span><span style="flex:1"></span>
+      ${canEdit&&!SE?`<button type="button" class="btn primary sm" id="sh-add">${svg(I.plus,14)} Add a container</button>`:''}${canEdit&&!SE&&shipsDone().length&&!S2.some(x=>x.status==='draft')?`<button type="button" class="btn sm" id="sh-done">${svg(I.check,14)} All shipped — order complete</button>`:''}</div>
+      ${D.po.supplier_complete?`<div class="banner info" style="margin-bottom:10px">${svg(I.check,17)}<div>You marked this order as <b>fully shipped</b>. Anything not shipped is recorded as short supply.</div></div>`:
+        `<div class="hint" style="margin-bottom:10px">Sending this order in <b>more than one container</b>? Add each container here with its own container number, BOL, dates, boxes and best-before dates. Mark it <b>Shipped</b> when it leaves — it is then locked. When nothing more is coming, press <b>All shipped — order complete</b>.</div>`}`;
+    let ed='';
+    if(SE){const ro2=!!SE.readonly;
+      ed=`<div style="border:2px solid var(--accent);border-radius:12px;padding:12px;margin-top:6px"><h4 style="margin:0 0 8px">${SE.id?(ro2?'Container':'Container (draft)'):'New container'} ${SE.seq?'#'+SE.seq:''}</h4>
+        <div class="sp-grid"><div><label>Container number</label><input id="sh-con" value="${esc(SE.container)}" maxlength="60" placeholder="e.g. MSCU1234567"${ro2?' disabled':''}></div>
+          <div><label>BOL number</label><input id="sh-bol" value="${esc(SE.bol)}" maxlength="60"${ro2?' disabled':''}></div>
+          <div><label>Shipped date</label><input type="date" id="sh-ship" value="${esc(SE.shipped_on||'')}"${ro2?' disabled':''}></div>
+          <div><label>Estimated arrival</label><input type="date" id="sh-eta" value="${esc(SE.eta||'')}"${ro2?' disabled':''}></div></div>
+        <div style="margin-top:8px"><label>Note</label><input id="sh-note" value="${esc(SE.note)}" maxlength="1000"${ro2?' disabled':''}></div>
+        ${ro2?'':`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0"><button type="button" class="btn sm" id="sh-fill">Put everything still to ship in this container</button><span style="font-size:12px;color:var(--muted)">One best-before for all:</span><input type="date" id="sh-bb" style="width:160px"><button type="button" class="btn sm" id="sh-bbgo">Apply</button></div>`}
+        <div style="overflow:auto"><table><thead><tr><th>Code</th><th>Item</th><th class="num">Ordered</th><th class="num">Already shipped</th><th class="num">Still to ship</th><th class="num" style="width:120px">In this container (boxes)</th><th style="min-width:150px">Best-before</th></tr></thead><tbody>
+        ${D.lines.map(l=>{const r=SE.rows[l.id]||{boxes:'',ub:''};const over=r.boxes!==''&&+r.boxes>lineLeft(l)+(SE.id?(+((SE.orig||{})[l.id]||0)):0);
+          return `<tr${over?' class="diff"':''}><td style="font-family:monospace;font-size:12px">${esc(l.sku)}</td><td>${esc(l.name)}</td><td class="num">${l.qty_boxes}</td><td class="num">${lineShipped(l)}</td><td class="num"><b>${lineLeft(l)}</b></td>
+            <td>${ro2?`<b>${r.boxes===''?'—':r.boxes}</b>`:`<input type="number" min="0" step="1" data-shb="${l.id}" value="${esc(r.boxes)}" style="text-align:right">`}</td><td>${ro2?fmtDate(r.ub):`<input type="date" data-shd="${l.id}" value="${esc(r.ub||'')}">`}</td></tr>`;}).join('')}
+        </tbody></table></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:10px"><button type="button" class="btn" id="sh-cancel">${ro2?'Close':'Cancel'}</button>${ro2?'':`<button type="button" class="btn" id="sh-draft">Save draft</button><button type="button" class="btn primary" id="sh-go">${svg(I.truck,15)} Mark this container shipped</button>`}</div></div>`;}
+    return `<div class="sp-card" id="sp-ships">${head}${tbl}${ed}</div>`;};
+  const shipApply=r=>{D.po=r.po;D.shipments=r.shipments||[];if(r.docs)D.docs=r.docs;if(r.extras)D.extras=r.extras;
+    const by={};(r.lines||[]).forEach(x=>by[x.id]=x);L.forEach(l=>{const n=by[l.id];if(n)l.shipped_boxes=n.shipped_boxes;});D.lines.forEach(l=>{const n=by[l.id];if(n)l.shipped_boxes=n.shipped_boxes;});};
+  const shipOpen=(x,ro2)=>{const rows={},orig={};D.lines.forEach(l=>{rows[l.id]={boxes:'',ub:''};});
+    if(x)(x.lines||[]).forEach(y=>{rows[y.line_id]={boxes:y.boxes,ub:(y.use_by||[])[0]||''};orig[y.line_id]=x.status==='draft'?0:0;});
+    SE={id:x?x.id:null,seq:x?x.seq:null,container:x?x.container:'',bol:x?x.bol:'',shipped_on:x?x.shipped_on:'',eta:x?x.eta:'',note:x?x.note:'',rows,orig,readonly:!!ro2};};
+  const shipKeep=()=>{if(!SE||SE.readonly)return;const g=id=>document.getElementById(id);if(!g('sh-con'))return;
+    SE.container=g('sh-con').value;SE.bol=g('sh-bol').value;SE.shipped_on=g('sh-ship').value;SE.eta=g('sh-eta').value;SE.note=g('sh-note').value;};
+  const shipSend=async ship=>{shipKeep();
+    const lines=Object.entries(SE.rows).filter(([,r])=>r.boxes!==''&&+r.boxes>0).map(([id,r])=>({id,boxes:+r.boxes,use_by:r.ub?[r.ub]:[]}));
+    const r=await call({action:'ship_save',shipment:{id:SE.id,container:SE.container,bol:SE.bol,shipped_on:SE.shipped_on,eta:SE.eta,note:SE.note},lines,ship});
+    shipApply(r);SE=null;draw();const c=document.getElementById('sp-ships');if(c)c.scrollIntoView({block:'start'});
+    toast(ship?'Container marked shipped — '+D.company.name+' has been told':'Draft saved');};
+  const bindShip=()=>{const g=id=>document.getElementById(id);if(!g('sp-ships'))return;
+    {const a=g('sh-add');if(a)a.onclick=()=>{keepAll();shipOpen(null);draw();};}
+    root.querySelectorAll('[data-shed]').forEach(b=>b.onclick=()=>{keepAll();shipOpen((D.shipments||[]).find(x=>x.id===b.dataset.shed));draw();});
+    root.querySelectorAll('[data-shview]').forEach(b=>b.onclick=()=>{keepAll();shipOpen((D.shipments||[]).find(x=>x.id===b.dataset.shview),true);draw();});
+    root.querySelectorAll('[data-shdel]').forEach(b=>b.onclick=async()=>{if(!confirm('Remove this draft container?'))return;keepAll();try{shipApply(await call({action:'ship_delete',id:b.dataset.shdel}));draw();toast('Removed');}catch(e){toast(e.message,true);}});
+    root.querySelectorAll('[data-shb]').forEach(e=>{e.oninput=()=>{SE.rows[e.dataset.shb].boxes=e.value;};});
+    root.querySelectorAll('[data-shd]').forEach(e=>{const f=()=>{SE.rows[e.dataset.shd].ub=e.value;};e.oninput=f;e.onchange=f;});
+    {const a=g('sh-fill');if(a)a.onclick=()=>{shipKeep();D.lines.forEach(l=>{const left=lineLeft(l);if(left>0)SE.rows[l.id].boxes=left;});draw();};}
+    {const a=g('sh-bbgo');if(a)a.onclick=()=>{const d=g('sh-bb').value;if(!d)return toast('Choose a date first',true);shipKeep();Object.values(SE.rows).forEach(r=>{if(r.boxes!==''&&+r.boxes>0)r.ub=d;});draw();};}
+    {const a=g('sh-cancel');if(a)a.onclick=()=>{SE=null;draw();};}
+    {const a=g('sh-draft');if(a)a.onclick=async()=>{a.disabled=true;try{await shipSend(false);}catch(e){a.disabled=false;toast(e.message,true);}};}
+    {const a=g('sh-go');if(a)a.onclick=()=>{shipKeep();const n=Object.values(SE.rows).filter(r=>r.boxes!==''&&+r.boxes>0);
+      if(!SE.shipped_on)return toast('Enter the shipped date',true);if(!SE.container&&!SE.bol)return toast('Enter the container or BOL number',true);if(!n.length)return toast('Enter the boxes in this container',true);
+      const nob=n.filter(r=>!r.ub).length;const bx=n.reduce((t,r)=>t+(+r.boxes||0),0);
+      stackConfirm('Mark this container shipped?',SE.container||SE.bol,`<p style="margin:0 0 6px"><b>${n.length} item${n.length===1?'':'s'}, ${Math.round(bx*100)/100} boxes.</b> Once marked shipped this container is <b>locked</b> — you can still add more containers for the rest of the order.</p>${nob?`<div class="banner warn">${svg(I.alert,17)}<div>${nob} item${nob===1?' has':'s have'} no best-before date.</div></div>`:''}`,
+        {okLabel:'Yes — shipped',cancelLabel:'Go back',onOk:async()=>{try{await shipSend(true);}catch(e){toast(e.message,true);}}});};}
+    {const a=g('sh-done');if(a)a.onclick=()=>{const left=D.lines.filter(l=>lineLeft(l)>0);
+      stackConfirm('Everything shipped?',D.po.code,`<p style="margin:0 0 6px">This tells ${esc(D.company.name)} that <b>no more containers are coming</b> for this order.</p>${left.length?`<div class="banner warn">${svg(I.alert,17)}<div><b>${left.length} item${left.length===1?' was':'s were'} not shipped in full</b> — ${left.length===1?'it':'they'} will be recorded as short supply:<ul style="margin:6px 0 0 18px">${left.slice(0,20).map(l=>`<li>${esc(l.sku)} ${esc(l.name)} — ${lineLeft(l)} boxes short</li>`).join('')}${left.length>20?`<li>…and ${left.length-20} more</li>`:''}</ul></div></div>`:'<p>Everything ordered has been shipped.</p>'}<p style="font-size:12.5px;color:var(--muted)">After this the order is locked for you.</p>`,
+        {okLabel:'Yes — all shipped',cancelLabel:'Go back',danger:!!left.length,onOk:async()=>{keepAll();try{shipApply(await call({action:'complete'}));draw();toast('Thank you — the order is marked fully shipped');}catch(e){toast(e.message,true);}}});};}};
+  let keepAll=()=>{};
   const draw=()=>{
     const tb=L.reduce((a,l)=>a+(+l.qty_boxes||0),0),sb2=L.reduce((a,l)=>a+(l.boxes===''?0:+l.boxes||0),0);
     const nd=L.filter(l=>l.boxes!==''&&+l.boxes!==+l.qty_boxes).length;
@@ -1916,7 +1980,7 @@ async function supplierPortal(key){
       ${ro?`<div class="banner info" style="margin-bottom:14px">${svg(I.lock||I.info,17)}<div>${D.po.closed?`This order is <b>${esc(D.po.status)}</b> — it can’t be changed any more.`:`This order was marked <b>Shipped</b>${D.po.supplier_shipped_on?' on '+fmtDate(D.po.supplier_shipped_on):''} and is now <b>locked</b>. If anything needs to change, please contact ${esc(D.company.name)}${D.company.phone?' on '+esc(D.company.phone):''}${D.company.email?' or '+esc(D.company.email):''}.`}</div></div>`:`<div class="banner info" style="margin-bottom:14px">${svg(I.info,17)}<div>Please fill in the boxes you are sending and their best-before dates, then the shipping details, and press <b>Save &amp; send to ${esc(D.company.name)}</b>. You can come back to this page and update it any time before the goods arrive.</div></div>`}
       ${D.po.notes?`<div class="sp-card"><b>Our notes</b><div style="white-space:pre-line;margin-top:4px">${esc(D.po.notes)}</div></div>`:''}
       <div class="sp-card"><h3 style="margin:0 0 10px">Shipping details</h3><div class="sp-grid">
-        <div><label>Status</label><select id="sp-st"${dis}>${SP_ST.map(([k,l])=>`<option value="${k}"${H.status===k?' selected':''}>${l}</option>`).join('')}</select></div>
+        <div><label>Status</label><select id="sp-st"${dis}>${SP_ST.filter(([k])=>!(k==='shipped'&&shipsDone().length&&H.status!=='shipped')).map(([k,l])=>`<option value="${k}"${H.status===k?' selected':''}>${l}</option>`).join('')}</select></div>
         <div><label>Shipped date</label><input type="date" id="sp-ship" value="${esc(H.shipped_on)}"${dis}></div>
         <div><label>Estimated arrival</label><input type="date" id="sp-eta" value="${esc(H.eta)}"${dis}></div>
         <div><label>BOL number</label><input id="sp-bol" value="${esc(H.bol)}" maxlength="60" placeholder="Bill of lading no."${dis}></div>
@@ -1932,6 +1996,7 @@ async function supplierPortal(key){
         ${(D.extras||[]).map(e=>`<tr><td style="font-family:monospace;font-size:12px">${esc(e.sku||e.barcode||'')}</td><td>${esc(e.name||'')}</td><td class="num">${e.boxes??(e.packets!=null?e.packets+' pkts':'—')}</td><td class="num">${e.price_fx!=null?cm(e.price_fx):'—'}</td><td>${e.status==='accepted'?'<b style="color:var(--good)">Accepted — on the order</b>':e.status==='declined'?'<b style="color:#b42318">Declined — please don’t send</b>'+(e.decision_note?' · '+esc(e.decision_note):''):'<b style="color:#6d28d9">Waiting for approval — don’t send yet</b>'}</td></tr>`).join('')}
         ${XTRA.map(e=>`<tr><td style="font-family:monospace;font-size:12px">${esc(e.sku||e.barcode||'')}</td><td>${esc(e.name||'')}</td><td class="num">${e.boxes??(e.packets!=null?e.packets+' pkts':'—')}</td><td class="num">${e.price!=null?cm(e.price):'—'}</td><td><b style="color:#6d28d9">Will be sent for approval when you save</b></td></tr>`).join('')}
         </tbody></table></div></div>`:''}
+      ${shipCardHtml()}
       <div class="sp-card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><h3 style="margin:0">Items</h3>${ro?'':`<button type="button" class="btn sm primary" id="sp-xl" title="Upload your Excel sheet (our order sheet filled in, or your invoice / packing list) to fill in boxes, prices and best-before dates">${svg(I.box,14)} Upload your sheet (Excel)</button><input type="file" id="sp-xlf" accept=".xlsx,.xls,.csv" hidden>`}<div class="spacer" style="flex:1"></div>
         ${ro?'':`<button type="button" class="btn sm" id="sp-all">Sending everything as ordered</button><span style="font-size:12px;color:var(--muted)">One best-before for all:</span><input type="date" id="sp-allbb" style="width:160px"><button type="button" class="btn sm" id="sp-allbbgo">Apply</button>`}</div>
         <div style="overflow:auto"><table><thead><tr><th>Code</th><th>Item</th><th class="num">Per box</th><th class="num">Price / pkt (${esc(CUR)})</th><th class="num">Ordered (boxes)</th><th class="num" style="width:130px">Sending (boxes)</th><th style="min-width:170px">Best-before date(s)</th><th class="sp-hide-m">Note</th></tr></thead><tbody>
@@ -1947,11 +2012,12 @@ async function supplierPortal(key){
       <div class="sp-card" id="sp-docs"><h3 style="margin:0 0 8px">Export documents</h3>
         <div class="hint" style="margin-bottom:8px">Upload the BOL, commercial invoice, packing list, certificate of origin and any other export documents (PDF, photo, Excel or Word, up to 25 MB each). You can add documents even after the order is marked Shipped.</div>
         ${(D.docs||[]).length?`<div style="overflow:auto;margin-bottom:10px"><table><thead><tr><th>Document</th><th>File</th><th>Uploaded</th><th></th></tr></thead><tbody>${D.docs.map(d=>`<tr><td><b>${esc(d.kind_label||d.kind)}</b></td><td>${d.url?`<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.name)}</a>`:esc(d.name)}${d.size?` <span style="color:var(--faint);font-size:11px">${Math.round(d.size/1024)} KB</span>`:''}</td><td style="font-size:12px">${fmtDT(d.at)}${d.by==='staff'?' · by us':''}</td><td>${!D.po.closed&&d.by==='supplier'?`<button type="button" class="btn sm" data-spdocx="${esc(d.id)}">Remove</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:''}
-        ${D.po.closed?'':`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select id="sp-dk" style="width:auto">${Object.entries(D.doc_kinds||{bol:'Bill of lading (BOL)',invoice:'Commercial invoice',packing:'Packing list / slip',origin:'Certificate of origin',other:'Other document'}).map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select><input type="file" id="sp-df" accept=".pdf,.jpg,.jpeg,.png,.xlsx,.xls,.csv,.doc,.docx" multiple style="width:auto"><button type="button" class="btn primary" id="sp-du">${svg(I.box,15)} Upload</button><span id="sp-dmsg" class="hint"></span></div>`}</div>
+        ${D.po.closed?'':`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${(D.shipments||[]).length?`<select id="sp-dsh" style="width:auto" title="Which container is this document for?"><option value="">Whole order</option>${D.shipments.map(x=>`<option value="${x.id}">Container ${esc(x.container||'#'+x.seq)}</option>`).join('')}</select>`:''}<select id="sp-dk" style="width:auto">${Object.entries(D.doc_kinds||{bol:'Bill of lading (BOL)',invoice:'Commercial invoice',packing:'Packing list / slip',origin:'Certificate of origin',other:'Other document'}).map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select><input type="file" id="sp-df" accept=".pdf,.jpg,.jpeg,.png,.xlsx,.xls,.csv,.doc,.docx" multiple style="width:auto"><button type="button" class="btn primary" id="sp-du">${svg(I.box,15)} Upload</button><span id="sp-dmsg" class="hint"></span></div>`}</div>
       ${ro?'':`<div class="sp-bar"><span id="sp-msg" style="font-size:13px;color:var(--muted);margin-right:auto">${D.po.supplier_updated_at?'Last saved '+fmtDT(D.po.supplier_updated_at):'Not saved yet'}</span><button class="btn primary" id="sp-save">${svg(I.check,16)} Save &amp; send to ${esc(D.company.name)}</button></div>`}
       <div style="text-align:center;font-size:12px;color:var(--faint);margin-top:16px">Questions? ${D.company.phone?'Call '+esc(D.company.phone):''}${D.company.email?(D.company.phone?' or email ':'Email ')+esc(D.company.email):''}</div>`;
     const g=id=>document.getElementById(id);
     const keepH=()=>{if(!g('sp-st'))return;H.freight=g('sp-frt').value;H.insurance=g('sp-ins').value;H.status=g('sp-st').value;H.shipped_on=g('sp-ship').value;H.eta=g('sp-eta').value;H.bol=g('sp-bol').value;H.container=g('sp-con').value;H.invoice_no=g('sp-inv').value;H.note=g('sp-note').value;};
+    keepAll=()=>{keepH();shipKeep();};bindShip();
     root.querySelectorAll('[data-spb]').forEach(e=>{e.oninput=()=>{L[+e.dataset.spb].boxes=e.value;};e.onchange=()=>{keepH();draw();};});
     root.querySelectorAll('[data-spd]').forEach(e=>{const f=()=>{const[i,k]=e.dataset.spd.split(':');L[+i].ub[+k]=e.value;};e.oninput=f;e.onchange=f;});
     root.querySelectorAll('[data-spn]').forEach(e=>e.oninput=()=>{L[+e.dataset.spn].note=e.value;});
@@ -1969,7 +2035,7 @@ async function supplierPortal(key){
       du.disabled=true;let ok=0;
       for(const f of fs){if(f.size>25*1024*1024){toast(f.name+' is over 25 MB',true);continue;}g('sp-dmsg').textContent='Uploading '+f.name+'…';
         try{const u=await call({action:'upload_url',name:f.name,kind});const up=await sb.storage.from('po-docs').uploadToSignedUrl(u.path,u.token,f,{contentType:f.type||'application/octet-stream'});if(up.error)throw up.error;
-          await call({action:'doc_saved',path:u.path,name:f.name,kind,size:f.size});ok++;}catch(e){toast(f.name+': '+(e.message||e),true);}}
+          await call({action:'doc_saved',path:u.path,name:f.name,kind,size:f.size,shipment_id:(g('sp-dsh')||{}).value||null});ok++;}catch(e){toast(f.name+': '+(e.message||e),true);}}
       du.disabled=false;if(ok){toast(ok+' document'+(ok===1?'':'s')+' uploaded — '+D.company.name+' has been told');try{const r=await call({action:'get'});D.docs=r.docs||[];D.doc_kinds=r.doc_kinds||D.doc_kinds;}catch(_){}draw();const dd=g('sp-docs');if(dd)dd.scrollIntoView({block:'start'});}
       else{const m=g('sp-dmsg');if(m)m.textContent='';}};}
     root.querySelectorAll('[data-spdocx]').forEach(b=>b.onclick=async()=>{if(!confirm('Remove this document?'))return;keepH();try{await call({action:'doc_delete',id:b.dataset.spdocx});const r=await call({action:'get'});D.docs=r.docs||[];draw();toast('Removed');}catch(e){toast(e.message,true);}});
@@ -6082,7 +6148,7 @@ function openPoUseBy(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
 }
 
 /* supplier's updates on a purchase order (migration 128) */
-const SPST={acknowledged:['Order acknowledged','p-req'],confirmed:['Confirmed','p-done'],partial:['Part supply','p-req'],shipped:['Shipped','p-transit'],cannot_supply:['Can’t supply','p-cancel']};
+const SPST={acknowledged:['Order acknowledged','p-req'],confirmed:['Confirmed','p-done'],partial:['Part supply','p-req'],shipping:['Shipping in containers','p-transit'],shipped:['Shipped','p-transit'],cannot_supply:['Can’t supply','p-cancel']};
 const spPill=s=>s&&SPST[s]?`<span class="pill ${SPST[s][1]}">${SPST[s][0]}</span>`:'<span style="color:var(--faint)">Not confirmed yet</span>';
 const poSupNew=o=>!!(o&&o.supplier_updated_at&&(!o.supplier_seen_at||o.supplier_seen_at<o.supplier_updated_at));
 function poSupplierUpdatesCount(){return (S.orders||[]).filter(o=>poMine(o.location_id)&&poSupNew(o)&&!['received','cancelled'].includes(o.status)).length;}
@@ -6125,6 +6191,23 @@ async function poSupplierSettings(){const{data}=await sb.from('po_settings').sel
 
 /* supplier's export documents on a PO (migration 141) */
 const PODOC_KIND={bol:'Bill of lading (BOL)',invoice:'Commercial invoice',packing:'Packing list / slip',origin:'Certificate of origin',other:'Other document'};
+/* ===== SUPPLIER SHIPMENTS / CONTAINERS (migration 146) ===== */
+const POSHIP={};   // po id → shipments with lines
+function poShipsPanel(o){return `<div class="card pad" style="margin-bottom:12px" id="po-ships-${o.id}" hidden></div>`;}
+async function poShipsFetch(poId){const{data,error}=await sb.from('po_shipments').select('*, lines:po_shipment_lines(*)').eq('po_id',poId).order('seq');if(error)throw error;POSHIP[poId]=data||[];return POSHIP[poId];}
+async function poShipsLoad(o){const box=document.getElementById('po-ships-'+o.id);if(!box)return;let L;try{L=await poShipsFetch(o.id);}catch(e){return;}
+  if(!L.length){box.hidden=true;return;}box.hidden=false;
+  const bx=x=>(x.lines||[]).reduce((a,y)=>{const it=item(y.item_id);return a+(ppc(it)?(+y.qty||0)/ppc(it):(+y.qty||0));},0);
+  const ST={draft:['Supplier draft','p-draft'],shipped:['Shipped — on the way','p-transit'],received:['Received','p-done']};
+  const canR=canRecvOrder(o)&&o.status!=='received'&&o.status!=='cancelled';
+  box.innerHTML=`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>${svg(I.truck,16)} Shipments / containers</b><span class="tag">${L.filter(x=>x.status!=='draft').length} shipped</span>${o.supplier_complete?'<span class="pill p-done">Supplier: all shipped</span>':'<span class="pill p-req">More may be coming</span>'}</div>
+    <div class="tablewrap" style="margin-top:8px"><table style="min-width:0"><thead><tr><th>#</th><th>Container</th><th>BOL</th><th>Shipped</th><th>ETA</th><th class="num">Boxes</th><th>Status</th><th></th></tr></thead><tbody>
+    ${L.map(x=>`<tr><td>${x.seq}</td><td class="mono">${esc(x.container_no||'—')}</td><td class="mono">${esc(x.bol_no||'—')}</td><td>${fmtDate(x.shipped_on)}</td><td style="color:${x.status==='shipped'&&x.eta&&daysUntil(x.eta)<0?'var(--crit)':'inherit'}">${fmtDate(x.eta)}</td><td class="num tnum">${Math.round(bx(x)*100)/100}</td>
+      <td><span class="pill ${(ST[x.status]||['',''])[1]}">${(ST[x.status]||[x.status])[0]}</span>${x.receipt_code?` <span class="doclink mono" style="font-size:11.5px">${esc(x.receipt_code)}</span>`:''}</td>
+      <td style="text-align:right">${x.status==='shipped'&&canR?`<button class="btn sm primary" data-oshrecv="${o.id}:${x.id}">${svg(I.box,14)} Receive this container</button>`:''}</td></tr>`).join('')}</tbody></table></div>`;}
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-oshrecv]');if(!b)return;e.preventDefault();e.stopPropagation();
+  const [po,sh]=b.dataset.oshrecv.split(':');try{if(!POSHIP[po])await poShipsFetch(po);}catch(_){}
+  if(typeof closeOverlay==='function')closeOverlay();setTimeout(()=>doReceiveOrder(po,sh),60);},true);
 function poDocsPanel(o){return `<div class="card pad" style="margin-bottom:12px" id="po-docs-${o.id}"><b>${svg(I.receipt,16)} Export documents</b><div class="hint" style="margin-top:6px">Loading…</div></div>`;}
 async function poDocsLoad(o){const box=document.getElementById('po-docs-'+o.id);if(!box)return;
   const{data,error}=await sb.from('po_documents').select('*').eq('po_id',o.id).order('uploaded_at',{ascending:false});
@@ -6182,8 +6265,8 @@ function openOrder(id){
   const sent=(apprOn&&!approved&&o.status==='placed'?`<div class="banner warn" style="margin-bottom:12px">${svg(I.alert,17)}<div><b>Awaiting approval.</b> A National Admin or Super Admin must approve this order before it can be emailed to the supplier.${isAppr?' Check the lines below, then tap <b>Approve</b>.':''}</div></div>`
       :(apprOn&&o.approved_at?`<div class="banner info" style="margin-bottom:12px">${svg(I.check,17)}<div>Approved by ${esc(pname(o.approved_by))} on ${fmtDT(o.approved_at)}${o.approval_note?' — '+esc(o.approval_note):''}.</div></div>`:''))
     +(o.emailed_at?`<div class="banner info" style="margin-bottom:12px">${svg(I.order,17)}<div>Emailed to the supplier ${fmtDT(o.emailed_at)}${o.emailed_to?' ('+esc(o.emailed_to)+')':''}.</div></div>`:'');
-  slideover(o.code,supplier(o.supplier_id).name+' → '+loc(o.location_id).code,sent+poSupplierPanel(o)+poDocsPanel(o)+poCostPanel(o)+body,share+act);
-  poSupplierWire(o);poDocsLoad(o);poExtrasLoad(o);
+  slideover(o.code,supplier(o.supplier_id).name+' → '+loc(o.location_id).code,sent+poSupplierPanel(o)+poShipsPanel(o)+poDocsPanel(o)+poCostPanel(o)+body,share+act);
+  poSupplierWire(o);poShipsLoad(o);poDocsLoad(o);poExtrasLoad(o);
   document.querySelectorAll(`[data-ocost="${o.id}"]`).forEach(b=>b.onclick=()=>poCostDialog(o));
   document.querySelectorAll('[data-osetloc]').forEach(b=>b.onclick=()=>openSetLocation(b.dataset.osetloc));
   {const bl=document.getElementById('o-setlocs');if(bl)bl.onclick=()=>poSetLocations(o);}
@@ -11944,19 +12027,21 @@ function poReceiveUpload(o,file,hub){
     else toast('Filled '+n+' item'+(n===1?'':'s')+' from the file — no problems found');
   });
 }
-function doReceiveOrder(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
+function doReceiveOrder(id,shipId){const o=S.orders.find(x=>x.id===id);if(!o)return;
+  const SH=shipId?(POSHIP[id]||[]).find(x=>x.id===shipId):null;const shQ=l=>{if(!SH)return null;const y=(SH.lines||[]).find(z=>z.line_id===l.id);return y?+y.qty||0:0;};
+  const shBB=l=>{if(!SH)return [];const y=(SH.lines||[]).find(z=>z.line_id===l.id);return y?(y.use_by||[]).map(d=>String(d).slice(0,10)):[];};
   const hub=isHub(o.location_id);
-  PL={};PLMAX={};PLSUG={};const part=o.status==='partially_received'||(o.lines||[]).some(l=>+l.qty_received>0);(o.lines||[]).forEach(l=>{const it=item(l.item_id);plInit(l.item_id,pk2boxWhole(poRemQ(l),it),areaOf(o.location_id,l.item_id),aisleOf(o.location_id,l.item_id));
-    const ds=(l.supplier_use_by||[]).filter(Boolean).map(d=>String(d).slice(0,10));if(ds.length){PLSUG[l.item_id]=ds.map(d=>({d,src:'supplier'}));if(ds.length===1&&PL[l.item_id]&&PL[l.item_id][0])PL[l.item_id][0].exp=ds[0];}});
+  PL={};PLMAX={};PLSUG={};const part=o.status==='partially_received'||(o.lines||[]).some(l=>+l.qty_received>0);(o.lines||[]).forEach(l=>{const it=item(l.item_id);plInit(l.item_id,pk2boxWhole(SH?shQ(l):poRemQ(l),it),areaOf(o.location_id,l.item_id),aisleOf(o.location_id,l.item_id));
+    const ds=(SH&&shBB(l).length?shBB(l):(l.supplier_use_by||[])).filter(Boolean).map(d=>String(d).slice(0,10));if(ds.length){PLSUG[l.item_id]=ds.map(d=>({d,src:'supplier'}));if(ds.length===1&&PL[l.item_id]&&PL[l.item_id][0])PL[l.item_id][0].exp=ds[0];}});
   const draft=rasRestore('order',id,plApplyDraft('order',id));
   const lineRows=(o.lines||[]).map(l=>{const it=item(l.item_id);const oBox=pk2boxWhole(poRemQ(l),it);const inBox=pk2boxWhole(+l.qty_received||0,it);return `<div class="card por-card" data-poritem="${l.item_id}" data-pitem="${l.item_id}" data-porq="${esc((it.name+' '+(it.sku||'')+' '+(it.barcode||'')).toLowerCase())}" style="padding:10px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><div style="font-weight:600;font-size:13px"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div>${l.added_on_receipt?`<div style="font-size:11.5px;color:var(--accent-ink,#0b6b63);font-weight:600">${svg(I.plus,12)} Added while receiving — not on the original order <button type="button" class="lnk" data-poradx="${l.id}" style="font-size:11.5px;color:var(--crit);margin-left:6px">Remove</button></div>`:''}</div><div style="display:flex;gap:12px;align-items:flex-start"><div style="text-align:right"><div class="cap">Cost / packet ($)</div><input type="number" min="0" step="0.01" inputmode="decimal" data-rcost="${l.item_id}" value="${(+l.unit_cost||0).toFixed(2)}" title="Actual cost per packet on the supplier invoice" style="width:92px;padding:6px 8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--ink);text-align:right;font-weight:600"></div><div style="text-align:right"><div class="cap">${part?'Still to come':'Ordered'}</div><div class="tnum" style="font-weight:600">${oBox} bx</div><div style="font-size:9px;color:var(--faint)">${part?`${inBox} bx already in · ${pk2boxWhole(+l.qty||0,it)} ordered`:`${+l.qty||0} pk`}</div></div></div></div><div id="pl-${l.item_id}" style="margin-top:6px"></div></div>`;}).join('');
-  modal('Receive '+o.code,'Into '+loc(o.location_id).name,`${rasDraftBanner(draft)}<div class="banner info">${svg(I.box,17)}<div>Enter what arrived <b>in boxes</b> for each item, with its <b>best-before</b> date (the supplier’s dates are in the drop-down when entered on the PO)${hub?', <b>store area</b> and <b>aisle #</b> (all required)':' (required) and, if you like, the <b>store area</b> and <b>aisle #</b> (optional)'}, and the <b>cost per packet</b> from the supplier invoice. Split a line across several areas or dates with <b>+ Add location / best-before</b>.</div></div>${plBulkDateHtml()}
+  modal('Receive '+o.code+(SH?' — container '+(SH.container_no||'#'+SH.seq):''),'Into '+loc(o.location_id).name+(SH&&SH.bol_no?' · BOL '+SH.bol_no:''),`${SH?`<div class="banner transit">${svg(I.truck,17)}<div>Boxes and best-before dates are filled in from <b>what the supplier put in this container</b>. Check what actually arrived and change anything that differs.</div></div>`:''}${rasDraftBanner(draft)}<div class="banner info">${svg(I.box,17)}<div>Enter what arrived <b>in boxes</b> for each item, with its <b>best-before</b> date (the supplier’s dates are in the drop-down when entered on the PO)${hub?', <b>store area</b> and <b>aisle #</b> (all required)':' (required) and, if you like, the <b>store area</b> and <b>aisle #</b> (optional)'}, and the <b>cost per packet</b> from the supplier invoice. Split a line across several areas or dates with <b>+ Add location / best-before</b>.</div></div>${plBulkDateHtml()}
     <div class="por-find"><div class="search" style="flex:1;max-width:none">${svg(I.search,16)}<input id="por-scan" placeholder="Scan a barcode, or search name / code" autocomplete="off"></div>${('BarcodeDetector' in window)?`<button type="button" class="btn" id="por-cam">${svg(I.box,16)} Camera</button>`:''}</div>${rcvFilterHtml()}
     <div class="por-tools"><button type="button" class="btn sm" id="por-add" title="The delivery has an item that isn’t on this order">${svg(I.plus,14)} Add item not on the order</button><span>Receiving a big order?</span><button type="button" class="btn sm" id="por-dl">${svg(I.receipt,14)} Download template</button><button type="button" class="btn sm" id="por-up">${svg(I.box,14)} Upload filled</button><input type="file" id="por-file" accept=".csv,text/csv,.xlsx,.xls" hidden></div>${lineRows}<div class="field" style="margin-top:12px"><label>Comment (optional — saved to the audit trail)</label><textarea id="po-rnote" rows="2" placeholder="e.g. all cartons received in good condition; 1 pack expired, set aside">${draft&&draft.note?esc(draft.note):''}</textarea></div>
-    <div class="card pad" style="margin-top:10px;background:var(--surface-2)"><label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;cursor:pointer"><input type="checkbox" id="po-final" style="margin-top:3px"><span><b>This is the last delivery — close the order.</b><br><span style="font-size:12.5px;color:var(--muted)">Leave unticked when more containers or deliveries are still coming: the order stays open as <b>Part received</b> and you receive the rest later${part?'':' (each delivery gets its own goods receipt)'}. It closes by itself once everything ordered has arrived.</span></span></label></div>`,`<button class="btn" data-close>Cancel</button><button class="btn" id="go-draft">${svg(I.receipt,15)} Save &amp; finish later</button><button class="btn primary" id="go">${svg(I.check,16)} Confirm receipt</button>`,'full form');
+    <div class="card pad" style="margin-top:10px;background:var(--surface-2)"><label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;cursor:pointer"><input type="checkbox" id="po-final" style="margin-top:3px"${SH&&o.supplier_complete&&!(POSHIP[id]||[]).some(x=>x.id!==SH.id&&x.status!=='received')?' checked':''}><span><b>This is the last delivery — close the order.</b><br><span style="font-size:12.5px;color:var(--muted)">Leave unticked when more containers or deliveries are still coming: the order stays open as <b>Part received</b> and you receive the rest later${part?'':' (each delivery gets its own goods receipt)'}. It closes by itself once everything ordered has arrived.</span></span></label></div>`,`<button class="btn" data-close>Cancel</button><button class="btn" id="go-draft">${svg(I.receipt,15)} Save &amp; finish later</button><button class="btn primary" id="go">${svg(I.check,16)} Confirm receipt</button>`,'full form');
   (o.lines||[]).forEach(l=>plRender(l.item_id,o.location_id,hub));
   rasCostsApply(draft);
-  rasStart('order',id,o.location_id,(o.lines||[]).map(l=>l.item_id),'po-rnote',()=>doReceiveOrder(id));
+  rasStart('order',id,o.location_id,(o.lines||[]).map(l=>l.item_id),'po-rnote',()=>doReceiveOrder(id,shipId));
   plBulkDateBind((o.lines||[]).map(l=>l.item_id),o.location_id,hub);
   document.getElementById('go-draft').onclick=()=>plSaveDraft('order',id,o.location_id,(document.getElementById('po-rnote')||{}).value||'',(o.lines||[]).map(l=>l.item_id));
   porWireFind(o);
@@ -11989,8 +12074,9 @@ function doReceiveOrder(id){const o=S.orders.find(x=>x.id===id);if(!o)return;
       if(!oneStep){try{if(locPrimary.length)await setItemLocations(o.location_id,locPrimary);
         await binReceiveLines(o.location_id,binRows);}catch(e){console.error('locations / bins',e);}}
       else{try{await loadBins();}catch(e){}}
+      if(SH){try{const g=await sb.from('receipts').select('code').eq('reference',o.code).order('created_at',{ascending:false}).limit(1);await sb.rpc('po_shipment_received',{p_shipment:SH.id,p_receipt:(g.data&&g.data[0]&&g.data[0].code)||null});delete POSHIP[id];refreshOps([o.location_id]);}catch(e){console.error('shipment received',e);}}
       await plDeleteDraft('order',id);await loadBatches();};
-    const disc=plDiscrepancies((o.lines||[]).map(l=>({key:l.item_id,name:item(l.item_id).name,expected:pk2boxWhole(poRemQ(l),item(l.item_id))})));
+    const disc=plDiscrepancies((o.lines||[]).map(l=>({key:l.item_id,name:item(l.item_id).name,expected:pk2boxWhole(SH?shQ(l):poRemQ(l),item(l.item_id))})));
     if(disc.length&&!fin){const rest=(o.lines||[]).filter(l=>{const c=plCollect(l.item_id,hub);return box2pk(c.qty,item(l.item_id))<poRemQ(l);}).length;
       const over=(o.lines||[]).filter(l=>{const c=plCollect(l.item_id,hub);return box2pk(c.qty,item(l.item_id))>poRemQ(l);}).length;
       stackConfirm(over?'More than ordered on some lines':'Part delivery',o.code,`<p style="margin:0 0 8px">${rest?`<b>${rest} item${rest===1?'':'s'}</b> still to come after this delivery. The order stays open as <b>Part received</b> so you can receive the next container later.`:''}${over?`<br><b style="color:var(--crit)">${over} item${over===1?' is':'s are'} more than still to come</b> — check the boxes.`:''}</p>${discrepancyHtml(disc)}<p style="font-size:12.5px;color:var(--muted);margin:8px 0 0">If nothing else is coming, go back and tick <b>This is the last delivery</b>.</p>`,{okLabel:'Save this delivery',cancelLabel:'Go back',danger:!!over,onOk:finish});}
