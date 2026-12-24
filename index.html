@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.24-2';
+const APP_VERSION='2026.12.24-3';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -10808,13 +10808,15 @@ function slCustList(){
 const slCustOpts=(sel,blank)=>`<option value="">${esc(blank||'All customers')}</option>`+slAllCust.filter(c=>c.active!==false||c.id===sel).map(c=>`<option value="${c.id}"${c.id===sel?' selected':''}>${esc(c.name)}</option>`).join('');
 /* ---- Customer statements ---- */
 function slStatements(el,warn){
-  el.innerHTML=`${warn}<div class="banner info" style="margin:0 0 12px">${svg(I.calendar,17)}<div>Monthly statements are generated <b>automatically on the last working day</b> of each month (about 5–6 pm Sydney) for every customer with activity or a balance. Next automatic run: <b>${fmtDate(slNextStatementRun())}</b>. You can also generate a custom statement for any customer and period.</div></div>
+  el.innerHTML=`${warn}<div class="banner info" style="margin:0 0 12px">${svg(I.calendar,17)}<div>Monthly statements are generated <b>automatically on the last working day</b> of each month (about 5–6 pm Sydney) for every customer with activity or a balance. Next automatic run: <b>${fmtDate(slNextStatementRun())}</b>. You can also create a statement for any customer and any dates below.</div></div>
+    ${slStMakeHtml()}
     <div class="rep-controls"><div class="rep-actions no-print" style="margin-left:0;flex-wrap:wrap"><select class="filter" id="st-c">${slCustOpts(slStCust)}</select><select class="filter" id="st-k"><option value="all">All statements</option><option value="monthly">Monthly (automatic)</option><option value="custom">Custom</option></select></div>
-    <div class="rep-actions no-print">${'auto_email_statements' in (invSettings||{})?`<label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;margin-right:6px" title="At midnight at the end of the last day of each month, statements are made and emailed to every customer with an email"><input type="checkbox" id="st-auto"${invSettings.auto_email_statements!==false?' checked':''}> Email statements automatically at month end</label>`:''}<button class="btn" id="st-month">${svg(I.calendar,15)} Generate monthly now</button><button class="btn" id="st-emailall">${svg(I.order,15)} Email unsent</button><button class="btn primary" id="st-new">${svg(I.plus,15)} Generate statement</button></div></div>
+    <div class="rep-actions no-print">${'auto_email_statements' in (invSettings||{})?`<label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;margin-right:6px" title="At midnight at the end of the last day of each month, statements are made and emailed to every customer with an email"><input type="checkbox" id="st-auto"${invSettings.auto_email_statements!==false?' checked':''}> Email statements automatically at month end</label>`:''}<button class="btn" id="st-month">${svg(I.calendar,15)} Generate monthly now</button><button class="btn" id="st-emailall">${svg(I.order,15)} Email unsent</button><button class="btn" id="st-new">${svg(I.plus,15)} More options…</button></div></div>
     <div id="st-list"></div>`;
   const k=document.getElementById('st-k');k.value=slStKind;k.onchange=e=>{slStKind=e.target.value;slStList();};
   document.getElementById('st-c').onchange=e=>{slStCust=e.target.value;slStList();};
   document.getElementById('st-new').onclick=()=>slStatementForm(slStCust);
+  slStMakeWire();
   document.getElementById('st-month').onclick=slMonthlyForm;
   {const au=document.getElementById('st-auto');if(au)au.onchange=async()=>{const on=au.checked;const{error}=await sb.rpc('set_auto_email_statements',{p_on:on});
     if(error){au.checked=!on;return toast(error.message,true);}invSettings.auto_email_statements=on;
@@ -10822,6 +10824,50 @@ function slStatements(el,warn){
   document.getElementById('st-emailall').onclick=slEmailUnsent;
   slStList();
 }
+
+/* ---- Create a statement for chosen dates (one customer or every customer with activity) ---- */
+function slStPresets(){const n=new Date(),t=slToday();
+  const ms=slYmd(new Date(n.getFullYear(),n.getMonth(),1));const lmS=slYmd(new Date(n.getFullYear(),n.getMonth()-1,1)),lmE=slYmd(new Date(n.getFullYear(),n.getMonth(),0));
+  const q3=slYmd(new Date(n.getFullYear(),n.getMonth()-2,1));const qs=slYmd(new Date(n.getFullYear(),Math.floor(n.getMonth()/3)*3,1));
+  const lqS=slYmd(new Date(n.getFullYear(),Math.floor(n.getMonth()/3)*3-3,1)),lqE=slYmd(new Date(n.getFullYear(),Math.floor(n.getMonth()/3)*3,0));
+  const fy=fyStartOf(t),lfyS=(+fy.slice(0,4)-1)+'-07-01',lfyE=fy.slice(0,4)+'-06-30';
+  return [['month','This month',ms,t],['lastmonth','Last month',lmS,lmE],['3m','Last 3 months',q3,t],['quarter','This quarter',qs,t],['lastquarter','Last quarter',lqS,lqE],['fy','This financial year',fy,t],['lastfy','Last financial year',lfyS,lfyE],['custom','Custom dates…','','']];}
+let slStMk={c:'',p:'lastmonth',f:'',t:'',mail:false};
+function slStMakeHtml(){const P=slStPresets();const cur=P.find(p=>p[0]===slStMk.p)||P[1];
+  const f=slStMk.p==='custom'?slStMk.f:cur[2],t=slStMk.p==='custom'?slStMk.t:cur[3];
+  return `<div class="card pad no-print" style="margin:0 0 14px"><div style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><b style="font-size:15px">${svg(I.receipt,16)} Create a statement</b><span style="font-size:12.5px;color:var(--muted)">for any customer and any dates</span></div>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+      <div class="field" style="margin:0;min-width:230px;flex:1 1 230px"><label>Customer</label><select id="sm-c"><option value="">Choose a customer…</option><option value="__all"${slStMk.c==='__all'?' selected':''}>All customers with activity in the period</option>${(invCustomers||[]).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name))).map(c=>`<option value="${c.id}"${slStMk.c===c.id?' selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+      <div class="field" style="margin:0;min-width:180px"><label>Period</label><select id="sm-p">${P.map(p=>`<option value="${p[0]}"${p[0]===slStMk.p?' selected':''}>${p[1]}</option>`).join('')}</select></div>
+      <div class="field" style="margin:0"><label>From</label><input type="date" id="sm-f" value="${esc(f)}"></div>
+      <div class="field" style="margin:0"><label>To</label><input type="date" id="sm-t" value="${esc(t)}"></div>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;padding-bottom:9px"><input type="checkbox" id="sm-mail"${slStMk.mail?' checked':''}> Email it to the customer</label>
+      <button class="btn primary" id="sm-go" style="margin-bottom:1px">${svg(I.check,15)} Create statement</button></div>
+    <div style="font-size:12px;color:var(--muted);margin-top:8px">Shows the opening balance, every invoice, credit note and payment between the two dates with a running balance, the closing balance, ageing and open invoices. It is saved below so you can download or email it again.</div></div>`;}
+function slStActiveCustomers(f,t){const ids=new Set();(invList||[]).forEach(i=>{if(!i.customer_id||i.status==='draft'||i.status==='void'||i.status==='cancelled')return;const d=String(i.issue_date||'').slice(0,10);
+    if((d>=f&&d<=t)||(d<=t&&i.status!=='paid'))ids.add(i.customer_id);});return [...ids].filter(id=>custById(id));}
+function slStMakeWire(){const g=id=>document.getElementById(id);if(!g('sm-go'))return;
+  const P=slStPresets();
+  g('sm-c').onchange=e=>{slStMk.c=e.target.value;};
+  g('sm-mail').onchange=e=>{slStMk.mail=e.target.checked;};
+  g('sm-p').onchange=e=>{slStMk.p=e.target.value;const p=P.find(x=>x[0]===slStMk.p);if(p&&p[0]!=='custom'){g('sm-f').value=p[2];g('sm-t').value=p[3];}else{g('sm-f').focus();}};
+  const mark=()=>{slStMk.p='custom';slStMk.f=g('sm-f').value;slStMk.t=g('sm-t').value;g('sm-p').value='custom';};
+  g('sm-f').onchange=mark;g('sm-t').onchange=mark;
+  g('sm-go').onclick=async e=>{const c=g('sm-c').value,f=g('sm-f').value,t=g('sm-t').value,mail=g('sm-mail').checked;
+    if(!c)return toast('Choose a customer',true);if(!f||!t)return toast('Choose the from and to dates',true);if(t<f)return toast('The “to” date must be on or after the “from” date',true);
+    const ids=c==='__all'?slStActiveCustomers(f,t):[c];
+    if(!ids.length)return toast('No customer has invoices or an open balance in that period',true);
+    const run=async()=>{const btn=g('sm-go');if(btn)btn.disabled=true;let ok=0,fail=0,sent=0,noMail=0;let lastId=null;
+      for(const id of ids){if(ids.length>1)toast(`Creating ${ok+fail+1} of ${ids.length}…`);
+        const{data:sid,error}=await sb.rpc('generate_customer_statement',{p_customer:id,p_from:f,p_to:t});
+        if(error){fail++;console.error('statement',id,error);continue;}ok++;lastId=sid;
+        if(mail){const to=custMail(custById(id));if(!to){noMail++;continue;}
+          const{data:st}=await sb.from('customer_statements').select('*').eq('id',sid).maybeSingle();if(st&&await sendStatement(st,to,true))sent++;}}
+      if(btn)btn.disabled=false;
+      toast(`${ok} statement${ok===1?'':'s'} created for ${fmtDate(f)} – ${fmtDate(t)}${mail?` · ${sent} emailed`+(noMail?` · ${noMail} without an email`:''):''}${fail?` · ${fail} failed`:''}`,!!fail);
+      await loadSalesData();if(route==='sales')renderSalesTab();if(ids.length===1&&lastId&&!mail)openStatement(lastId);};
+    if(ids.length>1)stackConfirm('Create statements',`${fmtDate(f)} – ${fmtDate(t)}`,`<div>Create a statement for <b>${ids.length} customers</b> with invoices or an open balance in this period${mail?' and <b>email each one</b> to the customer’s saved email':''}?</div>`,{okLabel:'Create '+ids.length+' statements',cancelLabel:'Cancel',onOk:run});
+    else run();};}
 function slStFiltered(){return invStatements.filter(s=>(!slStCust||s.customer_id===slStCust)&&(slStKind==='all'||s.kind===slStKind));}
 function slStList(){
   const el=document.getElementById('st-list');if(!el)return;
