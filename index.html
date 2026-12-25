@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.24-3';
+const APP_VERSION='2026.12.26-1';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -1322,6 +1322,7 @@ const ACCESS_LIST=[
   {k:'po.create',g:'Stock movement',l:'Raise purchase orders',d:'See, raise and edit purchase orders for the Central Warehouse / Perth even if they don’t work there (a National / Super Admin still approves them)'},
   {k:'po.approve',g:'Stock movement',l:'Approve & send purchase orders',d:'Approve purchase orders and email them to suppliers'},
   {k:'reverse',g:'Stock movement',l:'Reverse & delete records',d:'Reverse completed transfers, receipts, orders and write-offs; delete cancelled transfers / orders'},
+  {k:'range.manage',g:'Inventory',l:'Centre range & prices',d:'Switch items on / off for sale at centres and set a centre’s own price — changes Square'},
   {k:'catalog.edit',g:'Inventory',l:'Edit catalogue',d:'Packets per box, costs import, hide items, non-stock categories, catalogue clean-up'},
   {k:'adjust.approve',g:'Inventory',l:'Approve adjustments & write-offs',d:'Approve / reject stock adjustments and damage / expiry requests'},
   {k:'adjust.direct',g:'Inventory',l:'Direct adjustments & recounts',d:'Adjust stock directly, recount an item, move stock between codes'},
@@ -8102,6 +8103,38 @@ function ccBtn(){
     const wi=document.getElementById('cc-why');if(wi)wi.oninput=e=>{why=e.target.value.trim();};};
 }
 /* ---- Centre range: switch items on/off for sale at a centre, in Square and the app ---- */
+/* who may change where items are sold and centre prices (National / Super Admin, or extra access) */
+const rgCan=()=>!HELPER&&natX('range.manage');
+/* ITEM WINDOW: on sale at each centre + the centre's own price (migration 147) */
+function itemRangeHtml(it){if(!rgCan())return '';
+  const C=rgCentres();
+  if(!it.square_variation_id||!C.length)return `<div class="card pad" style="margin-bottom:16px" id="it-range"><b>${svg(I.location,16)} Where it’s sold</b><div class="hint" style="margin-top:6px">${!it.square_variation_id?'This item isn’t linked to Square, so it can’t be switched on at centres here.':'No centres are linked to Square locations yet.'}</div></div>`;
+  const lp=it.loc_prices||{};const base=+it.price||0;
+  return `<div class="card pad" style="margin-bottom:16px" id="it-range"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><b>${svg(I.location,16)} Where it’s sold &amp; centre prices</b><span class="hint" style="margin:0">Changes go to Square straight away. Normal Square price <b>${money(base)}</b> (incl. GST).</span></div>
+    <div class="tablewrap"><table style="min-width:0"><thead><tr><th>Centre</th><th>For sale</th><th class="num">On hand</th><th>Centre price (incl. GST)</th></tr></thead><tbody>
+    ${C.map(l=>{const on=sqAt(it,l.id);const own=lp[l.id]!=null;return `<tr><td><b>${esc(l.name)}</b></td>
+      <td><button type="button" class="btn sm ${on?'primary':''}" data-irt="${l.id}" aria-pressed="${on}" title="${on?'On sale here — click to switch off':'Not for sale here — click to switch on'}" style="min-width:76px">${on?svg(I.check,14)+' On':'Off'}</button></td>
+      <td class="num tnum">${(()=>{const q=onHand(l.id,it.id);return boxTxt(q,it)||q;})()}</td>
+      <td><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input type="number" min="0" step="0.05" inputmode="decimal" data-irp="${l.id}" value="${own?(+lp[l.id]).toFixed(2):''}" placeholder="${base.toFixed(2)} (normal)" style="width:120px;text-align:right"${on?'':' title="Switch it on to sell here"'}><button type="button" class="btn sm" data-irps="${l.id}">Save</button>${own?`<button type="button" class="btn sm" data-irpc="${l.id}" title="Go back to the normal Square price">Use normal price</button>`:''}${own&&base?`<span style="font-size:11.5px;color:${lp[l.id]>base?'var(--warn,#b45309)':'var(--good)'}">${lp[l.id]>base?'+':''}${Math.round((lp[l.id]-base)/base*1000)/10}%</span>`:''}</div></td></tr>`;}).join('')}
+    </tbody></table></div></div>`;}
+function itemRangeWire(it){const box=document.getElementById('it-range');if(!box)return;
+  const redraw=()=>{const b=document.getElementById('it-range');if(b){b.outerHTML=itemRangeHtml(it);itemRangeWire(it);}};
+  box.querySelectorAll('[data-irt]').forEach(b=>b.onclick=async()=>{const l=b.dataset.irt,on=sqAt(it,l);
+    const go=async()=>{b.disabled=true;b.textContent='Updating…';try{await rgApply([it.id],[l],!on);}finally{redraw();}};
+    if(on&&onHand(l,it.id)>0)stackConfirm('Switch off at '+loc(l).name+'?',it.name,`<div>${loc(l).name} still has <b>${boxTxt(onHand(l,it.id),it)||onHand(l,it.id)}</b> on hand. Switching it off stops it being sold there in Square.</div>`,{okLabel:'Switch off',cancelLabel:'Cancel',danger:true,onOk:go});
+    else go();});
+  const savePrice=async(l,val)=>{toast('Updating the price in Square…');
+    const{data,error}=await sb.functions.invoke('square-item-availability',{body:{mode:'price',item_id:it.id,location_id:l,price:val}});
+    if(error)return toast(await fnErr(error),true);if(data&&data.error)return toast(data.error,true);
+    it.loc_prices=data.loc_prices||{};const a=(S.allItems||[]).find(x=>x.id===it.id);if(a&&a!==it)a.loc_prices=it.loc_prices;
+    toast(val==null?`${loc(l).name} now sells at the normal price`:`${loc(l).name} price set to ${money(val)} in Square`);if(data.warning)toast(data.warning,true);redraw();};
+  box.querySelectorAll('[data-irps]').forEach(b=>b.onclick=()=>{const l=b.dataset.irps;const inp=box.querySelector(`[data-irp="${l}"]`);const v=inp.value.trim();
+    if(v===''){if((it.loc_prices||{})[l]!=null)return savePrice(l,null);return toast('Enter a price, or leave it empty for the normal price',true);}
+    const n=+v;if(!(n>=0))return toast('Enter a valid price',true);
+    const base=+it.price||0;if(base&&Math.abs(n-base)/base>0.5)return stackConfirm('Check the price',it.name,`<div>${money(n)} at ${loc(l).name} is more than 50% ${n>base?'above':'below'} the normal price (${money(base)}). Set it anyway?</div>`,{okLabel:'Set price',cancelLabel:'Go back',onOk:()=>savePrice(l,n)});
+    savePrice(l,n);});
+  box.querySelectorAll('[data-irpc]').forEach(b=>b.onclick=()=>savePrice(b.dataset.irpc,null));}
+
 let rgLoc='',rgShow='all',rgCat='all',rgQ='',rgSel=new Set();
 /* Central Warehouse included (its real Square setting — elsewhere the app treats the warehouse as stocking everything) */
 const sqAt=(it,l)=>!it||!l?true:(!Array.isArray(it.sale_locs)?true:it.sale_locs.includes(l));
@@ -8522,7 +8555,7 @@ function openItem(id){
   const preqHtml=preq.length?`<div class="banner warn" style="margin:16px 0 8px">${svg(I.alert,17)}<div><b>${preq.length} pending damage/expire request(s)</b> — this stock is reserved from transfers until decided.</div></div>
     <div class="tablewrap"><table style="min-width:0"><thead><tr><th>Ref</th><th>Centre</th><th>Type</th><th class="num">Qty</th><th>By</th><th></th></tr></thead><tbody>${preq.map(r=>`<tr><td class="mono">${esc(r.code||'')}</td><td>${loc(r.location_id).code}</td><td style="color:var(--crit);font-weight:600">${esc(lkind(r.kind).l)}</td><td class="num tnum">${r.qty}</td><td style="font-size:12px">${esc(pname(r.requested_by))}</td><td style="white-space:nowrap;text-align:right">${isApprover?`<button class="btn sm" data-areq-ap="${r.id}">Approve</button> <button class="btn sm" style="color:var(--crit);border-color:var(--crit)" data-areq-rj="${r.id}">Reject</button>`:(ME&&r.requested_by===ME.id?`<button class="btn sm" data-areq-cx="${r.id}">Cancel</button>`:'')}</td></tr>`).join('')}</tbody></table></div>`:'';
   const body=`${!hasPpc(it)&&!nonStock(it)?`<div class="banner crit" style="margin-bottom:12px">${svg(I.alert,17)}<div><b>No packets per box set.</b> This item won’t appear in transfers, purchase orders or invoices until a pack size is saved${natX('catalog.edit')?' below':' — ask a National or Super Admin'}.</div></div>`:''}${nonStock(it)?`<div class="banner info" style="margin-bottom:12px">${svg(I.info,17)}<div>“${esc(it.category||'')}” is a <b>non-stock category</b> — sales only, not transferred or counted.</div></div>`:''}<div class="card pad" style="margin-bottom:16px"><dl class="kv"><dt>SKU</dt><dd class="mono">${esc(it.sku||'—')}</dd><dt>Category</dt><dd>${esc(it.category||'—')}</dd><dt>Cost</dt><dd class="tnum">${money(it.unit_cost)}</dd><dt>Price</dt><dd class="tnum">${money(it.price)}</dd><dt>Margin</dt><dd class="tnum">${it.price>0?Math.round((1-it.unit_cost/it.price)*100):0}%</dd></dl></div>
-    ${natX('catalog.edit')?`<div class="card pad" style="margin-bottom:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div><div style="font-weight:600;font-size:13px">Packets per carton (box)</div><div style="font-size:11.5px;color:var(--muted)">Drives the box figures shown on transfers, orders, picking & reports</div></div><div class="spacer"></div><input id="it-ppc" type="number" min="1" value="${it.pack_per_carton||''}" placeholder="e.g. 24" style="max-width:120px"><button class="btn primary" id="it-ppc-save">Save</button></div>`:(it.pack_per_carton?`<div style="font-size:12px;color:var(--muted);margin-bottom:12px">${it.pack_per_carton} packets / carton</div>`:'')}
+    ${itemRangeHtml(it)}${natX('catalog.edit')?`<div class="card pad" style="margin-bottom:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div><div style="font-weight:600;font-size:13px">Packets per carton (box)</div><div style="font-size:11.5px;color:var(--muted)">Drives the box figures shown on transfers, orders, picking & reports</div></div><div class="spacer"></div><input id="it-ppc" type="number" min="1" value="${it.pack_per_carton||''}" placeholder="e.g. 24" style="max-width:120px"><button class="btn primary" id="it-ppc-save">Save</button></div>`:(it.pack_per_carton?`<div style="font-size:12px;color:var(--muted);margin-bottom:12px">${it.pack_per_carton} packets / carton</div>`:'')}
     ${(()=>{if(!scoped()||S.locations.some(l=>l.is_hub&&visLocs().includes(l.id)))return '';const h=catHub&&catHub[id];
       if(!catHub&&!openItem._hub){openItem._hub=1;loadCatHub().then(()=>{openItem._hub=0;if(ihItem===id&&document.getElementById('ih-list'))openItem(id);}).catch(()=>{openItem._hub=0;});}
       return `<div class="card pad" style="margin-bottom:12px;display:flex;gap:18px;flex-wrap:wrap;align-items:center">${svg(I.warehouse||I.box,18)}<div><div style="font-weight:700">Central Warehouse</div><div style="font-size:12px;color:var(--muted)">What you can request from the warehouse</div></div><div class="spacer"></div>
@@ -8552,6 +8585,7 @@ function openItem(id){
     if(ihLoc)document.querySelectorAll('[data-ihloc]').forEach(tr=>tr.style.background=tr.dataset.ihloc===ihLoc?'var(--accent-soft)':'');}
   document.getElementById('ih-csv').onclick=()=>{const rows=(window._ihRows||[]);downloadCSV('item-history_'+(it.sku||it.name).replace(/[^A-Za-z0-9_-]/g,'')+'_'+today()+'.csv',['When','Type','Centre','Qty','Reference','Note'],rows.map(r=>[fmtDT(r.ts),lkind(r.kind).l,r.location_id?loc(r.location_id).name:'',r.qty_delta,r.reference||'',r.note||'']));toast('Item history exported ('+rows.length+' rows)');};
   const ppcSave=document.getElementById('it-ppc-save');if(ppcSave)ppcSave.onclick=async()=>{const n=parseInt(document.getElementById('it-ppc').value,10);if(!(n>0))return toast('Enter packets per carton (a whole number)',true);const{error}=await sb.rpc('update_items_cost_carton',{p_rows:[{item:id,ppc:n}]});if(error)return toast(error.message||'Save failed — did you run 28_cost_carton.sql?',true);const itx=S.items.find(x=>x.id===id);if(itx)itx.pack_per_carton=n;toast('Saved — quantities now show in boxes');renderView();};
+  itemRangeWire(it);
   const bt=document.getElementById('it-transfer');if(bt)bt.onclick=()=>newTransfer(id);
   const bsq=document.getElementById('it-sqchk');if(bsq)bsq.onclick=()=>openSquareCompare(id);
   const chw=document.getElementById('ih-chgw');if(chw)chw.addEventListener('toggle',()=>{if(chw.open&&!chw.dataset.loaded){chw.dataset.loaded='1';loadItemChanges(id);}});
