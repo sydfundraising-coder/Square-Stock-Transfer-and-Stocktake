@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.26-1';
+const APP_VERSION='2026.12.26-2';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -2472,6 +2472,7 @@ function homeTodo(){if(HELPER)return '';const T=[];const visT=S.transfers.filter
   {const su=typeof poSupplierUpdatesCount==='function'?poSupplierUpdatesCount():0;if(su)add(I.inbox,`<b>${su} purchase order${su===1?'':'s'} updated by the supplier</b> — check quantities, dates and shipping`,'Review','data-route="orders"');}
   const poAppr=typeof poAwaitingCount==='function'?poAwaitingCount():0;if(poAppr)add(I.check,`<b>${poAppr} purchase order${poAppr===1?'':'s'} waiting for your approval</b>`,'Approve','data-route="orders"');
   const adjA=(typeof saCanApprove==='function'&&saCanApprove())?(S.adjPending||0):0;if(adjA)add(I.sync,`<b>${adjA} stock adjustment${adjA===1?'':'s'} waiting for approval</b>`,'Review','data-route="stockadj"');
+  {const off=typeof trOffCount==='function'?trOffCount():0;if(off)add(I.location||I.alert,`<b>${off} item${off===1?'':'s'} on open transfers not on sale where ${off===1?'it is':'they are'} going</b> — switch them on in Square before they arrive`,'Switch on','data-troffall="1"');}
   const dmg=(S.adjReq||[]).filter(r=>r.status==='pending'&&(!scoped()||mine(r.location_id)));
   if(dmg.length)add(I.damage||I.alert,`<b>${dmg.length} damage / expiry write-off${dmg.length===1?'':'s'} pending</b>${natX('adjust.approve')?' — approve or reject':' — waiting for approval'}`,'Open','data-route="adjustments"');
   if(S.stockLoaded){const er=ssExpiryRows(visLocs()).filter(r=>r.dte<0&&(!scoped()||mine(r.loc)));if(er.length)add(I.hourglass||I.alert,`<b>${er.length} expired batch${er.length===1?'':'es'} to remove</b> — write ${er.length===1?'it':'them'} off`,'Write off','data-route="expiry"',true);}
@@ -5435,7 +5436,7 @@ function vTransfers(v){
   if(TR_DONE.includes(trFilter)){trTab='completed';trFilter='all';}else if(TR_CANC.includes(trFilter)){trTab='cancelled';trFilter='all';}
   v.innerHTML=`${trTabsHtml()}<div class="toolbar"><div class="search">${svg(I.search,16)}<input id="q" placeholder="Search…" value="${esc(trSearch)}"></div>
     ${trTab==='open'?`<select class="filter" id="f"><option value="all">All open</option><option value="draft">Draft (saved)</option><option value="approved">Approved – to pack</option><option value="picked">Packed – waiting for freight</option><option value="in_transit">In transit</option><option value="partially_received">Partly received</option><option value="__bo">Back orders</option></select>`:''}
-    <div class="spacer"></div><details class="ssmp pf-pick" style="position:relative;display:inline-block"><summary class="btn" style="list-style:none">More ▾</summary><div class="pf-pick-pop" style="display:flex;flex-direction:column;gap:6px;min-width:240px;padding:10px"><button class="btn" id="tr-short">${svg(I.alert,16)} Requested but not in stock</button>${hasX('catalog.edit')?`<button class="btn" id="tr-excl">${svg(I.catalog,16)} Non-stock categories</button>`:''}${can('transfer.create')?`<button class="btn" id="tr-tpl">${svg(I.receipt,16)} Download template</button><button class="btn" id="tr-upl">${svg(I.box,16)} Upload filled</button><input type="file" id="tr-uplf" accept=".csv,text/csv,.xlsx,.xls" hidden>`:''}</div></details>${can('transfer.create')?`${qtCan()?`<button class="btn" data-act="quick-transfer" title="Send stock to another centre straight away — no approval step">${svg(I.transfer,16)} Direct transfer (no approval)</button>`:''}<button class="btn primary" data-act="new-transfer">${svg(I.plus,16)} Request stock</button>`:`<span class="lock">${svg(I.lock,14)} View only</span>`}</div><div id="list"></div>`;
+    <div class="spacer"></div><details class="ssmp pf-pick" style="position:relative;display:inline-block"><summary class="btn" style="list-style:none">More ▾</summary><div class="pf-pick-pop" style="display:flex;flex-direction:column;gap:6px;min-width:240px;padding:10px"><button class="btn" id="tr-short">${svg(I.alert,16)} Requested but not in stock</button>${hasX('catalog.edit')?`<button class="btn" id="tr-excl">${svg(I.catalog,16)} Non-stock categories</button>`:''}${can('transfer.create')?`<button class="btn" id="tr-tpl">${svg(I.receipt,16)} Download template</button><button class="btn" id="tr-upl">${svg(I.box,16)} Upload filled</button><input type="file" id="tr-uplf" accept=".csv,text/csv,.xlsx,.xls" hidden>`:''}</div></details>${can('transfer.create')?`${qtCan()?`<button class="btn" data-act="quick-transfer" title="Send stock to another centre straight away — no approval step">${svg(I.transfer,16)} Direct transfer (no approval)</button>`:''}${(typeof trOffCount==='function'&&trOffCount())?`<button class="btn" data-troffall="1" title="Items on open transfers that Square has switched off at the receiving centre">${svg(I.alert,15)} ${trOffCount()} not on sale where going</button>`:''}<button class="btn primary" data-act="new-transfer">${svg(I.plus,16)} Request stock</button>`:`<span class="lock">${svg(I.lock,14)} View only</span>`}</div><div id="list"></div>`;
   document.getElementById('tr-short').onclick=openShortReport;{const a=document.getElementById('tr-tpl'),b=document.getElementById('tr-upl'),c=document.getElementById('tr-uplf');if(a)a.onclick=tfTemplateMain;if(b&&c){b.onclick=()=>c.click();c.onchange=e=>{const f=e.target.files[0];e.target.value='';tfUploadMain(f);};}}{const xe=document.getElementById('tr-excl');if(xe)xe.onclick=openTfExcluded;}
   v.querySelectorAll('[data-trtab]').forEach(b=>b.onclick=()=>{trTab=b.dataset.trtab;trFilter='all';trShowN=100;vTransfers(v);});
   {const fe=document.getElementById('f');if(fe){fe.value=[...fe.options].some(o=>o.value===trFilter)?trFilter:'all';fe.onchange=e=>{trFilter=e.target.value;trShowN=100;trList();};}}
@@ -5465,6 +5466,38 @@ function trTotalsRow(t,picking){const L=t.lines||[];const sum=f=>L.reduce((a,l)=
   return `<tr style="background:var(--surface-2)"><td style="font-weight:800">Total</td><td class="num tnum">${c(rq)}</td><td class="num tnum">${c(sn)}</td><td class="num tnum">${c(rc)}</td><td></td></tr>`;}
 function trCatSum(t,picking){const st=['in_transit','partially_received','received','picked'].includes(t.status)||picking;
   return `<details style="margin-top:10px"${(t.lines||[]).length<=60?' open':''}><summary style="cursor:pointer;font-weight:700;font-size:13px">Boxes by category (${st?'sent':'requested'})</summary>${catSummaryHtml((t.lines||[]).map(l=>{const it=item(l.item_id);const pk=st?(trSentPk(t,l,picking)||0):(+l.qty_requested||0);return {it,boxes:ppc(it)?pk2boxWhole(pk,it):0,pk};}),true)||'<div class="hint">Nothing yet.</div>'}</details>`;}
+
+/* ===== ITEMS ON A TRANSFER THAT AREN'T ON SALE AT THE RECEIVING CENTRE (in Square) =====
+   Admins (National / Super Admin / "Centre range & prices" access) can switch them all on in one go,
+   per transfer or across every open transfer, before the stock arrives. */
+const TR_OPEN=['requested','approved','picked','in_transit','partially_received'];
+function trOffItems(t){if(!t||!TR_OPEN.includes(t.status))return [];const seen=new Set();
+  return (t.lines||[]).map(l=>item(l.item_id)).filter(it=>it&&it.id&&it.square_variation_id&&!seen.has(it.id)&&(seen.add(it.id),true)&&!sqAt(it,t.to_location));}
+function trOffBanner(t){const L=trOffItems(t);if(!L.length)return '';const c=loc(t.to_location).name;
+  return `<div class="banner warn" id="tr-off-${t.id}">${svg(I.alert,17)}<div style="flex:1"><b>${L.length} item${L.length===1?' is':'s are'} not on sale at ${esc(c)} in Square</b> — ${L.slice(0,6).map(it=>esc(it.name)).join(', ')}${L.length>6?` and ${L.length-6} more`:''}.
+    ${rgCan()?`They can’t be sold there until switched on.`:`They are switched on automatically when ${esc(c)} receives them, or ask a National Admin to switch them on now.`}</div>
+    ${rgCan()?`<button type="button" class="btn sm primary" data-troffon="${t.id}" style="flex:none">${svg(I.check,14)} Switch ${L.length===1?'it':'all '+L.length} on at ${esc(loc(t.to_location).code||c)}</button>`:''}</div>`;}
+/* every open transfer: items not on sale where they are going, grouped by receiving centre */
+function trOffAll(){const by={};S.transfers.filter(t=>canSee(t)&&TR_OPEN.includes(t.status)).forEach(t=>{trOffItems(t).forEach(it=>{const g=by[t.to_location]=by[t.to_location]||{items:{},trs:new Set()};g.items[it.id]=it;g.trs.add(t.code);});});
+  return Object.entries(by).map(([l,g])=>({loc:l,items:Object.values(g.items),trs:[...g.trs]}));}
+function trOffCount(){if(!rgCan())return 0;return trOffAll().reduce((a,g)=>a+g.items.length,0);}
+async function trOffEnable(groups){const all=[];for(const g of groups){if(!g.items.length)continue;toast(`Switching on ${g.items.length} item${g.items.length===1?'':'s'} at ${loc(g.loc).name}…`);await rgApply(g.items.map(i=>i.id),[g.loc],true);all.push(g);}
+  try{renderNav();}catch(e){}if(route==='dashboard')try{renderView();}catch(e){}return all;}
+function openTrOffAll(){const G=trOffAll();if(!G.length)return toast('Every item on open transfers is already on sale where it is going');
+  const n=G.reduce((a,g)=>a+g.items.length,0);
+  modal('Items not on sale where they are going',`${n} item${n===1?'':'s'} on open transfers · ${G.length} centre${G.length===1?'':'s'}`,
+    `<div class="banner info" style="margin-bottom:12px">${svg(I.info,17)}<div>These items are on transfers that haven’t been received yet, but Square has them <b>switched off</b> at the receiving centre, so they couldn’t be sold there. Switch them on now — per centre or all together. The change goes to Square straight away.</div></div>
+    ${G.map(g=>`<div class="card pad" style="margin-bottom:10px"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px"><b>${esc(loc(g.loc).name)}</b><span class="tag">${g.items.length} item${g.items.length===1?'':'s'}</span><span style="font-size:12px;color:var(--muted)">on ${g.trs.map(c=>`<span class="doclink mono">${esc(c)}</span>`).join(', ')}</span><span style="flex:1"></span><button type="button" class="btn sm primary" data-troffloc="${g.loc}">${svg(I.check,14)} Switch on at ${esc(loc(g.loc).code||loc(g.loc).name)}</button></div>
+      <div style="font-size:13px;color:var(--muted);line-height:1.5">${g.items.map(it=>`<span style="white-space:nowrap">${it.sku?`<span class="icode">${esc(it.sku)}</span>`:''}${esc(it.name)}</span>`).join(' · ')}</div></div>`).join('')}`,
+    `<button class="btn" data-close>Close</button><button class="btn primary" id="troff-all">${svg(I.check,16)} Switch all ${n} on</button>`);
+  const ov=overlayEl();
+  ov.querySelectorAll('[data-troffloc]').forEach(b=>b.onclick=async()=>{const g=G.find(x=>x.loc===b.dataset.troffloc);b.disabled=true;await trOffEnable([g]);closeOverlay();if(trOffAll().length)openTrOffAll();});
+  document.getElementById('troff-all').onclick=async e=>{e.currentTarget.disabled=true;await trOffEnable(G);closeOverlay();};}
+document.addEventListener('click',e=>{if(e.target.closest('[data-troffall]')){e.preventDefault();e.stopPropagation();openTrOffAll();}},true);
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-troffon]');if(!b)return;e.preventDefault();e.stopPropagation();
+  const t=S.transfers.find(x=>x.id===b.dataset.troffon);if(!t||!rgCan())return;const L=trOffItems(t);if(!L.length)return;
+  b.disabled=true;b.textContent='Switching on…';await trOffEnable([{loc:t.to_location,items:L}]);
+  const ban=document.getElementById('tr-off-'+t.id);if(ban)ban.outerHTML=trOffBanner(t)||`<div class="banner info">${svg(I.check,17)}<div>All items are now on sale at ${esc(loc(t.to_location).name)}.</div></div>`;},true);
 async function openTransfer(id){
   const t=S.transfers.find(x=>x.id===id);if(!t)return;
   const isReq=t.status==='requested';
@@ -5506,6 +5539,7 @@ async function openTransfer(id){
   if(['approved','picked','in_transit','partially_received'].includes(t.status))actions+=`<button class="btn" data-addcn="${t.id}">${svg(I.truck,15)} Add connote</button>`;
   const tCons=(S.consignments||[]).filter(c=>c.transfer_id===t.id);
   const body=`${t.status==='draft'?`<div class="banner warn">${svg(I.info,17)}<div><b>Draft — not submitted.</b> Stock is <b>not reserved</b> yet. Submit the request to reserve stock and send it for approval.</div></div>`:''}${tCons.length?`<div class="banner info">${svg(I.truck,17)}<div><b>Freight:</b> ${tCons.map(c=>`<span class="mono">${esc(c.connote||c.code)}</span> (${esc(c.carrier||'—')}, ${cnPill(c.status)})`).join(' · ')}</div></div>`:''}${t.reversed_at?`<div class="banner crit">${svg(I.alert,17)}<div><b>Reversed</b> on ${fmtDate(t.reversed_at)}${t.reverse_reason?` — ${esc(t.reverse_reason)}`:''}. Stock was restored to source, removed from destination, and pushed to Square.</div></div>`:''}${stepHtml}${fbHtml}
+    ${trOffBanner(t)}
     ${picking?`<div class="banner warn">${svg(I.box,17)}<div><b>Packing</b> at ${esc(loc(t.from_location).name)} — ${pickedLines} of ${(t.lines||[]).length} item(s) picked so far.</div></div>`:''}
     ${(t.status==='in_transit'||t.status==='partially_received')?`<div class="banner transit">${svg(I.truck,17)}<div><b>${money(trTransit(t))} in transit</b> from ${esc(loc(t.from_location).name)} to ${esc(loc(t.to_location).name)}.</div></div>`:''}
     ${du>0&&t.status==='received'?`<div class="banner crit">${svg(I.alert,17)}<div><b>Discrepancy: ${du} short (${money(dv)}).</b></div></div>`:''}
