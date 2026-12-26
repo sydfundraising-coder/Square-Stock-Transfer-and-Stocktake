@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.26-2';
+const APP_VERSION='2026.12.26-3';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -2939,12 +2939,13 @@ function vStockStatusNow(v){
   ssPrepCached();
   const stores=visLocs();
   const cats=[...new Set(S.items.filter(i=>i.active!==false).map(i=>i.category||'Uncategorised'))].sort();
-  const tabs=[['report','Status report']].concat(scoped()?[]:[['centres','By centre']]).concat([['po','Suggested PO / Stock Transfer'],['expiry','Expiry'],['log','Transfer log'],['settings','Settings']]);
+  const tabs=[['report','Status report'],['valuation','Stock valuation']].concat(scoped()?[]:[['centres','By centre']]).concat([['po','Suggested PO / Stock Transfer'],['expiry','Expiry'],['log','Transfer log'],['settings','Settings']]);
   const tabBar=`<div class="rep-tabs no-print" style="margin:10px 0">${tabs.map(([id,l])=>`<button class="rep-tab ${SS.tab===id?'active':''}" data-sstab="${id}">${esc(l)}</button>`).join('')}</div>`;
   const winCount=Object.keys(S.win||{}).length;
   const warnData=winCount?'':`<div class="banner warn">${svg(I.alert,17)}<div><b>No sales-window data yet.</b> Deploy the updated <b>square-sales</b> function and click <b>Square Sync → Update sales data</b> so 60/180/365-day sales populate. Until then ADS, DOC and status use zero sales.</div></div>`;
   let bodyHtml='';
   if(SS.tab==='report')bodyHtml=ssReportHtml();
+  else if(SS.tab==='valuation')bodyHtml=ssValuationHtml();
   else if(SS.tab==='centres')bodyHtml=ssCentresHtml();
   else if(SS.tab==='po')bodyHtml=ssPoHtml();
   else if(SS.tab==='expiry')bodyHtml=ssExpiryHtml();
@@ -2959,7 +2960,9 @@ function vStockStatusNow(v){
       <select id="ss-abc"><option value="all">ABC: all</option><option value="A"${SS.fAbc==='A'?' selected':''}>A</option><option value="B"${SS.fAbc==='B'?' selected':''}>B</option><option value="C"${SS.fAbc==='C'?' selected':''}>C</option></select>
       <select id="ss-sup"><option value="all">All suppliers</option>${S.suppliers.map(s=>`<option value="${s.id}"${SS.fSupplier===s.id?' selected':''}>${esc(s.name)}</option>`).join('')}<option value="none"${SS.fSupplier==='none'?' selected':''}>Unassigned</option></select>
       <div class="search" style="max-width:240px">${svg(I.search,16)}<input id="ss-q" placeholder="Items: name/code, comma for several" value="${esc(SS.q)}"></div>`:''}
+      ${SS.tab==='valuation'?ssMultipick('fCats','Category',cats.map(cn=>({v:cn,l:cn}))):''}
       <div class="spacer"></div>
+      ${SS.tab==='valuation'?`<button class="btn" data-ssvx="1">${svg(I.receipt,15)} Excel</button>`:''}
       ${(SS.tab==='report'||SS.tab==='po'||SS.tab==='expiry')?`<button class="btn" data-ssexport="csv">${svg(I.receipt,15)} CSV</button><button class="btn" data-ssexport="xlsx">${svg(I.receipt,15)} Excel</button>`:''}
     </div>
     ${tabBar}
@@ -2970,7 +2973,50 @@ function vStockStatusNow(v){
   const fu=document.getElementById('ss-sup');if(fu)fu.onchange=e=>{SS.fSupplier=e.target.value;ssRerenderBody();};
   const fq=document.getElementById('ss-q');if(fq)fq.oninput=e=>{SS.q=e.target.value;ssRerenderBody();};
 }
-function ssRerenderBody(){const el=document.getElementById('ssBody');if(!el)return;el.innerHTML=SS.tab==='report'?ssReportHtml():SS.tab==='centres'?ssCentresHtml():SS.tab==='po'?ssPoHtml():SS.tab==='expiry'?ssExpiryHtml():SS.tab==='log'?ssLogHtml():ssSettingsHtml();}
+
+/* ===== STOCK VALUATION (Stock Status → Stock valuation): on hand now, at cost and at selling price ===== */
+function ssValRows(){const locs=ssSelectedStores();const cats=SS.fCats||[];const rows=[];
+  if(!S.stockLoaded)return null;
+  for(const k in S.stock){const[l,i]=k.split('__');if(!locs.includes(l))continue;const q=+S.stock[k]||0;if(!q)continue;const it=item(i);if(!it||!it.id||nonStock(it))continue;
+    const cat=it.category||'Uncategorised';if(cats.length&&!cats.includes(cat))continue;
+    const cost=+it.unit_cost||0;const price=(it.loc_prices&&it.loc_prices[l]!=null)?+it.loc_prices[l]:(+it.price||0);
+    rows.push({l,it,cat,q,qp:Math.max(0,q),cost,price,cv:Math.max(0,q)*cost,rv:Math.max(0,q)*price,bx:ppc(it)?Math.max(0,q)/ppc(it):0});}
+  return rows;}
+function ssValuationHtml(){const R=ssValRows();
+  if(!R)return `<div class="card empty">${svg(I.box,30)}<div>Loading stock on hand…</div></div>`;
+  const sum=(a,f)=>a.reduce((t,r)=>t+(f(r)||0),0);const m2=x=>money0(x);const pct=(gp,rv)=>rv>0?Math.round(gp/rv*1000)/10+'%':'—';
+  const pos=R.filter(r=>r.q>0);const cv=sum(pos,r=>r.cv),rv=sum(pos,r=>r.rv),rvx=rv/1.1;
+  const noCost=pos.filter(r=>!(r.cost>0)),neg=R.filter(r=>r.q<0);const itemsN=new Set(pos.map(r=>r.it.id)).size;
+  const group=key=>{const m={};pos.forEach(r=>{const k=key(r);const g=m[k]=m[k]||{n:new Set(),bx:0,pk:0,cv:0,rv:0};g.n.add(r.it.id);g.bx+=r.bx;g.pk+=r.qp;g.cv+=r.cv;g.rv+=r.rv;});return Object.entries(m).sort((a,b)=>b[1].cv-a[1].cv);};
+  const byLoc=group(r=>r.l),byCat=group(r=>r.cat);
+  const tbl=(title,first,rows)=>`<div class="section-head"><h2>${title}</h2></div><div class="tablewrap"><table><thead><tr><th>${first}</th><th class="num">Items</th><th class="num">Boxes</th><th class="num">Value at cost</th><th class="num">Selling value (incl. GST)</th><th class="num">Margin (ex GST)</th><th class="num">% of cost value</th></tr></thead><tbody>
+    ${rows.map(([k,g])=>`<tr><td><b>${esc(first==='Centre'?loc(k).name:k)}</b></td><td class="num tnum">${g.n.size}</td><td class="num tnum">${(Math.round(g.bx*10)/10).toLocaleString('en-AU')}</td><td class="num tnum"><b>${m2(g.cv)}</b></td><td class="num tnum">${m2(g.rv)}</td><td class="num tnum">${pct(g.rv/1.1-g.cv,g.rv/1.1)}</td><td class="num tnum">${cv?Math.round(g.cv/cv*1000)/10+'%':'—'}</td></tr>`).join('')}
+    </tbody><tfoot><tr><td><b>Total</b></td><td class="num tnum"><b>${itemsN}</b></td><td class="num tnum"><b>${(Math.round(sum(pos,r=>r.bx)*10)/10).toLocaleString('en-AU')}</b></td><td class="num tnum"><b>${m2(cv)}</b></td><td class="num tnum"><b>${m2(rv)}</b></td><td class="num tnum"><b>${pct(rvx-cv,rvx)}</b></td><td class="num">100%</td></tr></tfoot></table></div>`;
+  const top=pos.slice().sort((a,b)=>b.cv-a.cv).slice(0,50);
+  return `<div class="tiles">
+      <div class="tile accent"><div class="lbl">${svg(I.box,14)} Stock value at cost</div><div class="val tnum">${m2(cv)}</div><div class="meta">${ssSelectedStores().length} centre${ssSelectedStores().length===1?'':'s'} · ${itemsN} items in stock</div></div>
+      <div class="tile"><div class="lbl">${svg(I.cost,14)} Selling value</div><div class="val tnum">${m2(rv)}</div><div class="meta">incl. GST · ${m2(rvx)} ex GST · centre prices used where set</div></div>
+      <div class="tile good"><div class="lbl">${svg(I.trend||I.chart,14)} Potential gross profit</div><div class="val tnum">${m2(rvx-cv)}</div><div class="meta">${pct(rvx-cv,rvx)} margin (ex GST)</div></div>
+      <div class="tile ${noCost.length?'warn':''}"><div class="lbl">${svg(I.alert,14)} No cost recorded</div><div class="val tnum">${new Set(noCost.map(r=>r.it.id)).size}</div><div class="meta">item${noCost.length===1?'':'s'} valued at $0 — set costs in the Catalogue</div></div>
+      <div class="tile ${neg.length?'crit':''}"><div class="lbl">${svg(I.alert,14)} Negative on hand</div><div class="val tnum">${neg.length}</div><div class="meta">not counted in the value — needs a count</div></div></div>
+    <div style="font-size:12px;color:var(--muted);margin:-4px 0 12px">Stock on hand now × <b>today’s cost per packet</b> (average landed cost). Selling value uses each centre’s own Square price where one is set, otherwise the normal Square price. Non-stock categories are left out.</div>
+    ${scoped()&&ssSelectedStores().length<2?'':tbl('By centre','Centre',byLoc)}
+    ${tbl('By category','Category',byCat)}
+    <div class="section-head"><h2>Highest-value items</h2><div class="spacer"></div><span style="font-size:12px;color:var(--muted)">Top ${top.length} — the Excel has every item</span></div>
+    <div class="tablewrap"><table><thead><tr><th>Item</th><th>Centre</th><th>Category</th><th class="num">On hand</th><th class="num">Cost / pkt</th><th class="num">Value at cost</th><th class="num">Selling value</th></tr></thead><tbody>
+    ${top.map(r=>`<tr class="clickable" data-itm="${r.it.id}"><td>${r.it.sku?`<span class="icode">${esc(r.it.sku)}</span>`:''}${esc(r.it.name)}</td><td>${esc(loc(r.l).code||loc(r.l).name)}</td><td>${esc(r.cat)}</td><td class="num tnum">${boxTxt(r.q,r.it)||r.q}</td><td class="num tnum">${r.cost?money(r.cost):'<span style="color:var(--warn)">—</span>'}</td><td class="num tnum"><b>${money(r.cv)}</b></td><td class="num tnum">${money(r.rv)}</td></tr>`).join('')}
+    </tbody></table></div>`;}
+function ssValuationXlsx(){const R=ssValRows();if(!R||!window.XLSX)return toast('Still loading — try again in a moment',true);
+  const wb=XLSX.utils.book_new();const r2=x=>Math.round(x*100)/100;
+  const items=R.slice().sort((a,b)=>loc(a.l).name.localeCompare(loc(b.l).name)||a.cat.localeCompare(b.cat)||a.it.name.localeCompare(b.it.name)).map(r=>({Centre:loc(r.l).name,Category:r.cat,'Product code':r.it.sku||'',Barcode:r.it.barcode||'',Item:r.it.name,'Packets per box':ppc(r.it)||'','On hand (packets)':r.q,'On hand (boxes)':ppc(r.it)?r2(r.q/ppc(r.it)):'','Cost per packet':r2(r.cost),'Value at cost':r2(r.cv),'Selling price (incl GST)':r2(r.price),'Selling value (incl GST)':r2(r.rv),'Note':r.q<0?'Negative — not valued':!(r.cost>0)?'No cost recorded':''}));
+  const grp=key=>{const m={};R.filter(r=>r.q>0).forEach(r=>{const k=key(r);const g=m[k]=m[k]||{Items:new Set(),Boxes:0,'Value at cost':0,'Selling value (incl GST)':0};g.Items.add(r.it.id);g.Boxes+=r.bx;g['Value at cost']+=r.cv;g['Selling value (incl GST)']+=r.rv;});
+    return Object.entries(m).map(([k,g])=>({Name:k,Items:g.Items.size,Boxes:r2(g.Boxes),'Value at cost':r2(g['Value at cost']),'Selling value (incl GST)':r2(g['Selling value (incl GST)']),'Margin % (ex GST)':g['Selling value (incl GST)']?r2(((g['Selling value (incl GST)']/1.1)-g['Value at cost'])/(g['Selling value (incl GST)']/1.1)*100):''}));};
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(grp(r=>loc(r.l).name).map(x=>({Centre:x.Name,...x,Name:undefined}))),'By centre');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(grp(r=>r.cat).map(x=>({Category:x.Name,...x,Name:undefined}))),'By category');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(items),'Items');
+  XLSX.writeFile(wb,'stock-valuation_'+today()+'.xlsx');}
+document.addEventListener('click',e=>{if(e.target.closest('[data-ssvx]')){e.preventDefault();ssValuationXlsx();}});
+function ssRerenderBody(){const el=document.getElementById('ssBody');if(!el)return;el.innerHTML=SS.tab==='report'?ssReportHtml():SS.tab==='valuation'?ssValuationHtml():SS.tab==='centres'?ssCentresHtml():SS.tab==='po'?ssPoHtml():SS.tab==='expiry'?ssExpiryHtml():SS.tab==='log'?ssLogHtml():ssSettingsHtml();}
 /* ---- expiry / near-expiry report (applies each centre's sales pattern) ---- */
 function ssExpiryRows(stores){
   const cfg=ssSettings();const warn=cfg.expiry_warn_days||90;const sset=new Set(stores||ssSelectedStores());const out=[];
