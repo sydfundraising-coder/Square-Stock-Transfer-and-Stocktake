@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.26-4';
+const APP_VERSION='2026.12.26-5';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -9892,11 +9892,91 @@ const fyOfYm=ym=>{const p=ym.split('-');const y=+p[0],m=+p[1];return m>=7?y+1:y;
 const prevYm=ym=>{const p=ym.split('-');return ((+p[0])-1)+'-'+p[1];};
 const perfCanRefresh=()=>admX('sales.refresh');
 let perfTab='sales';
+
+/* ===== DAILY SALES (Sales & Performance → Daily sales) — from sales_daily (Square, filled by Refresh sales) ===== */
+const DSL={per:'30d',from:'',to:'',locs:[],cmp:true,view:'day',dow:[]};
+const dsYmd=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const dsAdd=(ymd,n)=>{const d=new Date(ymd+'T00:00:00');d.setDate(d.getDate()+n);return dsYmd(d);};
+const DS_DOW=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+function dsRange(){const n=new Date(),t=dsYmd(n),y=dsAdd(t,-1);const fy=fyStartOf(t);
+  const P={today:[t,t],yesterday:[y,y],'7d':[dsAdd(t,-6),t],'30d':[dsAdd(t,-29),t],week:[dsAdd(t,-((n.getDay()+6)%7)),t],
+    month:[dsYmd(new Date(n.getFullYear(),n.getMonth(),1)),t],lastmonth:[dsYmd(new Date(n.getFullYear(),n.getMonth()-1,1)),dsYmd(new Date(n.getFullYear(),n.getMonth(),0))],
+    '90d':[dsAdd(t,-89),t],fy:[fy,t]};
+  return DSL.per==='custom'?[DSL.from||P['30d'][0],DSL.to||t]:(P[DSL.per]||P['30d']);}
+async function dsFetch(ids,a,b){let out=[];for(let from=0;;from+=1000){const{data,error}=await sb.from('sales_daily').select('location_id,d,orders,units,sales').in('location_id',ids).gte('d',a).lte('d',b).order('d').range(from,from+999);if(error)throw error;out=out.concat(data||[]);if(!data||data.length<1000)break;}return out;}
+async function vDailySales(box){
+  const C=perfCentres();if(!DSL.locs.length&&scoped())DSL.locs=C.map(l=>l.id);
+  const ids=(DSL.locs.length?DSL.locs:C.map(l=>l.id)).filter(id=>C.some(l=>l.id===id));
+  const [a,b]=dsRange();
+  const PER=[['today','Today'],['yesterday','Yesterday'],['7d','Last 7 days'],['week','This week'],['30d','Last 30 days'],['month','This month'],['lastmonth','Last month'],['90d','Last 90 days'],['fy','This financial year'],['custom','Custom dates…']];
+  box.innerHTML=`<div class="rep-controls no-print" style="flex-wrap:wrap;gap:8px;margin-bottom:12px"><div class="rep-actions" style="margin-left:0;flex-wrap:wrap;gap:8px;align-items:center">
+      <select class="filter" id="ds-per">${PER.map(([k,l])=>`<option value="${k}"${DSL.per===k?' selected':''}>${l}</option>`).join('')}</select>
+      <input type="date" id="ds-from" value="${a}"><span>to</span><input type="date" id="ds-to" value="${b}">
+      <details class="ssmp" id="ds-cw" style="position:relative"><summary class="btn" style="list-style:none">Centres: ${DSL.locs.length?DSL.locs.length+' selected':'all'}</summary><div style="position:absolute;z-index:60;margin-top:4px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px;min-width:220px;max-height:320px;overflow:auto;box-shadow:0 10px 28px rgba(0,0,0,.18)">
+        <label style="display:flex;gap:8px;align-items:center;padding:4px 2px;font-size:13px;font-weight:700"><input type="checkbox" data-dsall ${DSL.locs.length?'':'checked'}> All centres</label>
+        ${C.map(l=>`<label style="display:flex;gap:8px;align-items:center;padding:4px 2px;font-size:13px"><input type="checkbox" data-dsloc="${l.id}" ${DSL.locs.includes(l.id)?'checked':''}> ${esc(l.name)}</label>`).join('')}</div></details>
+      <details class="ssmp" style="position:relative"><summary class="btn" style="list-style:none">Days: ${DSL.dow.length?DSL.dow.map(i=>DS_DOW[i]).join(', '):'all'}</summary><div style="position:absolute;z-index:60;margin-top:4px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px;min-width:160px;box-shadow:0 10px 28px rgba(0,0,0,.18)">${[1,2,3,4,5,6,0].map(i=>`<label style="display:flex;gap:8px;align-items:center;padding:3px 2px;font-size:13px"><input type="checkbox" data-dsdow="${i}" ${DSL.dow.includes(i)?'checked':''}> ${DS_DOW[i]}</label>`).join('')}</div></details>
+      <label style="display:inline-flex;gap:6px;align-items:center;font-size:13px;font-weight:600"><input type="checkbox" id="ds-cmp"${DSL.cmp?' checked':''}> Compare with last year</label>
+      <select class="filter" id="ds-view"><option value="day"${DSL.view==='day'?' selected':''}>By day</option><option value="centre"${DSL.view==='centre'?' selected':''}>By day &amp; centre</option><option value="dow"${DSL.view==='dow'?' selected':''}>By weekday</option></select></div>
+    <div class="rep-actions"><button class="btn" id="ds-xls">${svg(I.receipt,15)} Excel</button></div></div>
+    <div id="ds-body"><div class="card empty">${svg(I.chart,30)}<div>Loading daily sales…</div></div></div>`;
+  const g=id=>document.getElementById(id);const rerun=()=>vDailySales(box);
+  g('ds-per').onchange=e=>{DSL.per=e.target.value;if(DSL.per==='custom'){DSL.from=a;DSL.to=b;}rerun();};
+  const setC=()=>{DSL.per='custom';DSL.from=g('ds-from').value;DSL.to=g('ds-to').value;if(DSL.from&&DSL.to&&DSL.to>=DSL.from)rerun();};g('ds-from').onchange=setC;g('ds-to').onchange=setC;
+  box.querySelectorAll('[data-dsloc]').forEach(cb=>cb.onchange=()=>{DSL.locs=[...box.querySelectorAll('[data-dsloc]:checked')].map(x=>x.dataset.dsloc);rerun();});
+  {const al=box.querySelector('[data-dsall]');if(al)al.onchange=()=>{DSL.locs=[];rerun();};}
+  box.querySelectorAll('[data-dsdow]').forEach(cb=>cb.onchange=()=>{DSL.dow=[...box.querySelectorAll('[data-dsdow]:checked')].map(x=>+x.dataset.dsdow);rerun();});
+  g('ds-cmp').onchange=e=>{DSL.cmp=e.target.checked;rerun();};g('ds-view').onchange=e=>{DSL.view=e.target.value;rerun();};
+  if(!ids.length){g('ds-body').innerHTML=`<div class="card empty">No centres to show.</div>`;return;}
+  let cur,prev=[];
+  try{cur=await dsFetch(ids,a,b);if(DSL.cmp)prev=await dsFetch(ids,dsAdd(a,-364),dsAdd(b,-364));}
+  catch(e){g('ds-body').innerHTML=`<div class="banner warn">${svg(I.alert,17)}<div>${/sales_daily|schema cache/i.test(e.message||'')?'Run <b>34_sales_daily.sql</b> in Supabase, then <b>Refresh sales</b>.':esc(e.message||String(e))}</div></div>`;return;}
+  if(!document.body.contains(box))return;
+  const okDow=d=>!DSL.dow.length||DSL.dow.includes(new Date(d+'T00:00:00').getDay());
+  cur=cur.filter(r=>okDow(r.d));prev=prev.filter(r=>okDow(dsAdd(r.d,364)));
+  const days=[];for(let d=a;d<=b;d=dsAdd(d,1))if(okDow(d))days.push(d);
+  const agg=(rows,key)=>{const m={};rows.forEach(r=>{const k=key(r);const x=m[k]=m[k]||{s:0,o:0,u:0};x.s+=+r.sales||0;x.o+=+r.orders||0;x.u+=+r.units||0;});return m;};
+  const byD=agg(cur,r=>r.d),byDp=agg(prev,r=>dsAdd(r.d,364)),byDL=agg(cur,r=>r.d+'|'+r.location_id),byL=agg(cur,r=>r.location_id),byLp=agg(prev,r=>r.location_id);
+  const T=Object.values(byD).reduce((t,x)=>({s:t.s+x.s,o:t.o+x.o,u:t.u+x.u}),{s:0,o:0,u:0}),Tp=Object.values(byDp).reduce((t,x)=>({s:t.s+x.s,o:t.o+x.o,u:t.u+x.u}),{s:0,o:0,u:0});
+  const chg=(c,p)=>p>0?`<span style="color:${c>=p?'var(--good)':'var(--crit)'};font-weight:700">${c>=p?'▲':'▼'} ${Math.abs(Math.round((c-p)/p*1000)/10)}%</span>`:'';
+  const traded=days.filter(d=>(byD[d]||{}).s>0);const best=traded.slice().sort((x,y)=>byD[y].s-byD[x].s)[0];const lastD=cur.reduce((m,r)=>r.d>m?r.d:m,'');
+  const fmtD=d=>{const x=new Date(d+'T00:00:00');return DS_DOW[x.getDay()]+' '+x.toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'2-digit'});};
+  const LN=id=>(loc(id)||{}).code||(loc(id)||{}).name||'';
+  let table='';
+  if(DSL.view==='dow'){const W={},Wp={};days.forEach(d=>{const i=new Date(d+'T00:00:00').getDay();const w=W[i]=W[i]||{s:0,o:0,n:0};const x=byD[d]||{s:0,o:0};w.s+=x.s;w.o+=x.o;w.n++;const pp=byDp[d]||{s:0};(Wp[i]=Wp[i]||{s:0}).s+=pp.s;});
+    table=`<table><thead><tr><th>Weekday</th><th class="num">Days</th><th class="num">Sales</th><th class="num">Average per day</th><th class="num">Orders</th><th class="num">Average sale</th>${DSL.cmp?'<th class="num">Last year</th><th class="num">Change</th>':''}</tr></thead><tbody>${[1,2,3,4,5,6,0].filter(i=>W[i]).map(i=>{const w=W[i];return `<tr><td><b>${DS_DOW[i]}</b></td><td class="num">${w.n}</td><td class="num tnum"><b>${money0(w.s)}</b></td><td class="num tnum">${money0(w.s/w.n)}</td><td class="num tnum">${w.o.toLocaleString('en-AU')}</td><td class="num tnum">${w.o?money(w.s/w.o):'—'}</td>${DSL.cmp?`<td class="num tnum">${money0((Wp[i]||{}).s||0)}</td><td class="num">${chg(w.s,(Wp[i]||{}).s||0)}</td>`:''}</tr>`;}).join('')}</tbody></table>`;}
+  else if(DSL.view==='centre'){table=`<table><thead><tr><th>Date</th>${ids.map(id=>`<th class="num">${esc(LN(id))}</th>`).join('')}<th class="num">Total</th>${DSL.cmp?'<th class="num">Last year</th><th class="num">Change</th>':''}</tr></thead><tbody>${days.slice().reverse().map(d=>{const t=(byD[d]||{}).s||0,p=(byDp[d]||{}).s||0;return `<tr><td style="white-space:nowrap">${fmtD(d)}</td>${ids.map(id=>`<td class="num tnum">${(byDL[d+'|'+id]||{}).s?money0(byDL[d+'|'+id].s):'<span style="color:var(--faint)">—</span>'}</td>`).join('')}<td class="num tnum"><b>${money0(t)}</b></td>${DSL.cmp?`<td class="num tnum">${p?money0(p):'—'}</td><td class="num">${chg(t,p)}</td>`:''}</tr>`;}).join('')}</tbody>
+      <tfoot><tr><td><b>Total</b></td>${ids.map(id=>`<td class="num tnum"><b>${money0((byL[id]||{}).s||0)}</b></td>`).join('')}<td class="num tnum"><b>${money0(T.s)}</b></td>${DSL.cmp?`<td class="num tnum"><b>${money0(Tp.s)}</b></td><td class="num">${chg(T.s,Tp.s)}</td>`:''}</tr></tfoot></table>`;}
+  else table=`<table><thead><tr><th>Date</th><th class="num">Sales</th><th class="num">Orders</th><th class="num">Average sale</th><th class="num">Items sold</th>${DSL.cmp?'<th class="num">Same day last year</th><th class="num">Change</th>':''}</tr></thead><tbody>${days.slice().reverse().map(d=>{const x=byD[d]||{s:0,o:0,u:0},p=(byDp[d]||{}).s||0;return `<tr><td style="white-space:nowrap">${fmtD(d)}</td><td class="num tnum"><b>${x.s?money0(x.s):'<span style="color:var(--faint)">—</span>'}</b></td><td class="num tnum">${x.o||'—'}</td><td class="num tnum">${x.o?money(x.s/x.o):'—'}</td><td class="num tnum">${x.u?Math.round(x.u).toLocaleString('en-AU'):'—'}</td>${DSL.cmp?`<td class="num tnum">${p?money0(p):'—'}</td><td class="num">${chg(x.s,p)}</td>`:''}</tr>`;}).join('')}</tbody>
+    <tfoot><tr><td><b>Total</b></td><td class="num tnum"><b>${money0(T.s)}</b></td><td class="num tnum"><b>${T.o.toLocaleString('en-AU')}</b></td><td class="num tnum"><b>${T.o?money(T.s/T.o):'—'}</b></td><td class="num tnum"><b>${Math.round(T.u).toLocaleString('en-AU')}</b></td>${DSL.cmp?`<td class="num tnum"><b>${money0(Tp.s)}</b></td><td class="num">${chg(T.s,Tp.s)}</td>`:''}</tr></tfoot></table>`;
+  g('ds-body').innerHTML=`<div class="tiles">
+      <div class="tile accent"><div class="lbl">${svg(I.cost,14)} Sales</div><div class="val tnum">${money0(T.s)}</div><div class="meta">${fmtDate(a)} – ${fmtDate(b)}${DSL.cmp&&Tp.s?' · '+chg(T.s,Tp.s)+' on last year':''}</div></div>
+      <div class="tile"><div class="lbl">${svg(I.receipt,14)} Orders</div><div class="val tnum">${T.o.toLocaleString('en-AU')}</div><div class="meta">${DSL.cmp&&Tp.o?chg(T.o,Tp.o)+' on last year':'Square sales'}</div></div>
+      <div class="tile"><div class="lbl">${svg(I.trend||I.chart,14)} Average sale</div><div class="val tnum">${T.o?money(T.s/T.o):'—'}</div><div class="meta">${DSL.cmp&&Tp.o?'last year '+money(Tp.s/Tp.o):'per order'}</div></div>
+      <div class="tile"><div class="lbl">${svg(I.calendar,14)} Average per trading day</div><div class="val tnum">${traded.length?money0(T.s/traded.length):'—'}</div><div class="meta">${traded.length} trading day${traded.length===1?'':'s'}</div></div>
+      <div class="tile good"><div class="lbl">${svg(I.star||I.chart,14)} Best day</div><div class="val tnum" style="font-size:20px">${best?money0(byD[best].s):'—'}</div><div class="meta">${best?fmtD(best):''}</div></div></div>
+    ${lastD&&lastD<b?`<div class="banner info" style="margin-bottom:10px">${svg(I.info,17)}<div>Sales are loaded up to <b>${fmtDate(lastD)}</b>. Use <b>Refresh sales</b> on the Sales &amp; performance tab to bring in the latest days.</div></div>`:''}
+    ${ids.length>1&&DSL.view!=='centre'?`<div class="card pad" style="margin-bottom:12px"><b style="font-size:13.5px">By centre</b><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${ids.map(id=>{const x=byL[id]||{s:0,o:0},p=(byLp[id]||{}).s||0;return `<div style="flex:1 1 170px;border:1px solid var(--border);border-radius:10px;padding:8px 10px"><div style="font-size:12px;color:var(--muted)">${esc((loc(id)||{}).name||'')}</div><div style="font-weight:800;font-size:17px">${money0(x.s)}</div><div style="font-size:12px">${x.o} orders${DSL.cmp&&p?' · '+chg(x.s,p):''}</div></div>`;}).join('')}</div></div>`:''}
+    <div class="card pad" style="margin-bottom:12px"><div style="height:260px"><canvas id="ds-ch"></canvas></div></div>
+    <div class="tablewrap">${table}</div>`;
+  destroyCharts();
+  const lab=DSL.view==='dow'?[1,2,3,4,5,6,0].map(i=>DS_DOW[i]):days.map(d=>{const x=new Date(d+'T00:00:00');return x.getDate()+'/'+(x.getMonth()+1);});
+  let ds;if(DSL.view==='dow'){const W={},Wp={};days.forEach(d=>{const i=new Date(d+'T00:00:00').getDay();W[i]=(W[i]||0)+((byD[d]||{}).s||0);Wp[i]=(Wp[i]||0)+((byDp[d]||{}).s||0);});ds=[{label:'Sales',data:[1,2,3,4,5,6,0].map(i=>Math.round(W[i]||0))}].concat(DSL.cmp?[{label:'Last year',data:[1,2,3,4,5,6,0].map(i=>Math.round(Wp[i]||0)),type:'line'}]:[]);}
+  else if(DSL.view==='centre'){const pal=palette();ds=ids.map((id,k)=>({label:LN(id),data:days.map(d=>Math.round((byDL[d+'|'+id]||{}).s||0)),backgroundColor:pal[k%pal.length],stack:'s'}));}
+  else ds=[{label:'Sales',data:days.map(d=>Math.round((byD[d]||{}).s||0))}].concat(DSL.cmp?[{label:'Same day last year',data:days.map(d=>Math.round((byDp[d]||{}).s||0)),type:'line'}]:[]);
+  const t=chartTheme();ds.forEach((x,k)=>{if(!x.backgroundColor)x.backgroundColor=x.type==='line'?t.muted:t.accent;if(x.type==='line'){x.borderColor=t.muted;x.borderDash=[5,4];x.pointRadius=0;x.tension=.25;}});
+  mkChart('ds-ch',{type:'bar',data:{labels:lab,datasets:ds},options:{plugins:{datalabels:{display:lab.length<=16?'auto':false}},scales:{x:{stacked:DSL.view==='centre',grid:{display:false}},y:{stacked:DSL.view==='centre',ticks:{callback:v=>'$'+(v>=1000?Math.round(v/1000)+'k':v)}}}}});
+  g('ds-xls').onclick=()=>{if(!window.XLSX)return toast('Still loading — try again',true);const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(days.map(d=>{const x=byD[d]||{s:0,o:0,u:0};const r={Date:d,Weekday:DS_DOW[new Date(d+'T00:00:00').getDay()],Sales:Math.round(x.s*100)/100,Orders:x.o,'Average sale':x.o?Math.round(x.s/x.o*100)/100:'',Items:Math.round(x.u)};if(DSL.cmp)r['Same day last year']=Math.round(((byDp[d]||{}).s||0)*100)/100;return r;})),'By day');
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(cur.map(r=>({Date:r.d,Centre:(loc(r.location_id)||{}).name||'',Sales:Math.round((+r.sales||0)*100)/100,Orders:+r.orders||0,Items:Math.round(+r.units||0)}))),'By day & centre');
+    XLSX.writeFile(wb,`daily-sales_${a}_to_${b}.xlsx`);};
+}
 function vPerf(v){
   destroyCharts();
-  v.innerHTML=`<div class="rep-tabs no-print" style="margin:0 0 14px"><button class="rep-tab ${perfTab==='sales'?'active':''}" data-perftab="sales">Sales &amp; performance</button><button class="rep-tab ${perfTab==='insights'?'active':''}" data-perftab="insights">Centre insights</button><button class="rep-tab ${perfTab==='cathall'?'active':''}" data-perftab="cathall">Catering &amp; Hall Hire</button><button class="rep-tab ${perfTab==='diwali'?'active':''}" data-perftab="diwali">🪔 Diwali sales</button></div><div id="perf-tab"></div>`;
+  v.innerHTML=`<div class="rep-tabs no-print" style="margin:0 0 14px"><button class="rep-tab ${perfTab==='sales'?'active':''}" data-perftab="sales">Sales &amp; performance</button><button class="rep-tab ${perfTab==='daily'?'active':''}" data-perftab="daily">Daily sales</button><button class="rep-tab ${perfTab==='insights'?'active':''}" data-perftab="insights">Centre insights</button><button class="rep-tab ${perfTab==='cathall'?'active':''}" data-perftab="cathall">Catering &amp; Hall Hire</button><button class="rep-tab ${perfTab==='diwali'?'active':''}" data-perftab="diwali">🪔 Diwali sales</button></div><div id="perf-tab"></div>`;
   v.querySelectorAll('[data-perftab]').forEach(b=>b.onclick=()=>{perfTab=b.dataset.perftab;vPerf(v);});
   const box=document.getElementById('perf-tab');
+  if(perfTab==='daily')return vDailySales(box);
   if(perfTab==='insights')return vInsights(box);
   if(perfTab==='cathall')return vCatHall(box);
   if(perfTab==='diwali')return vDiwali(box);
