@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.28-1';
+const APP_VERSION='2026.12.28-2';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -8002,22 +8002,36 @@ async function submitReceipt(){
 let catSearch='',catCat='all';
 let catCentre=null;
 function catCentres(){return scoped()?S.locations.filter(l=>mine(l.id)):S.locations.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));}
+let CATV='find';try{CATV=localStorage.getItem('cat.view')==='detail'?'detail':'find';}catch(_){}
+(function(){const st=document.createElement('style');st.textContent=`.catmore-pop{position:absolute;right:0;z-index:60;margin-top:4px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:8px;min-width:240px;box-shadow:0 10px 28px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:6px}
+  .catmore-pop .btn{justify-content:flex-start;width:100%}
+  .cf-chip{border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer}
+  .cf-chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .cf-tbl td{vertical-align:top}
+  .cf-loc{display:inline-flex;align-items:center;gap:5px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:3px 8px;font-size:12.5px;font-weight:600;margin:0 4px 4px 0;white-space:nowrap}
+  .cf-loc.none{color:var(--warn,#b45309);border-style:dashed}
+  .cf-av{font-size:18px;font-weight:800;line-height:1.1}.cf-sub{font-size:11.5px;color:var(--muted)}
+  .cf-bad{color:var(--crit)}.cf-zero{color:var(--faint)}
+  @media (max-width:760px){.cf-tbl thead{display:none}.cf-tbl tr{display:block;border-bottom:1px solid var(--border);padding:8px 0}.cf-tbl td{display:block;border:0!important;padding:3px 10px!important;text-align:left!important}}`;document.head.appendChild(st);})();
 function vCatalog(v){
   const cats=['all',...new Set(S.items.filter(i=>!nonStock(i)).map(i=>i.category).filter(Boolean))];
   const cens=catCentres();
   if(catCentre===null)catCentre=scoped()?(HOME||(cens[0]&&cens[0].id)||''):'';
   const cenOpts=`${scoped()?'':`<option value="">All centres (total)</option>`}${cens.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('')}`;
   v.innerHTML=`<div class="banner info">${svg(I.sync,17)}<div>${S.items.length} items · stock &amp; storage per centre. <b>Warehouse available</b> = Central Warehouse stock after what’s reserved for transfer requests; <b>Warehouse on order</b> = coming in on supplier orders${catCentre&&!isHub(catCentre)?'; <b>Your allocation left</b> = your share of CW stock you can still request':''}.</div></div>
-    <div class="toolbar"><div class="search">${svg(I.search,16)}<input id="q" placeholder="Search name or SKU…" value="${esc(catSearch)}"></div>
+    <div class="toolbar" style="flex-wrap:wrap"><div class="search" style="flex:1 1 320px;max-width:520px">${svg(I.search,16)}<input id="q" placeholder="Search name, product code or scan a barcode…" value="${esc(catSearch)}" autocomplete="off"></div>
+      <div class="seg" role="group" aria-label="View" style="display:inline-flex;border:1px solid var(--border);border-radius:10px;overflow:hidden"><button type="button" class="btn" data-catv="find" style="border:0;border-radius:0;${CATV==='find'?'background:var(--accent-soft);color:var(--accent-ink);font-weight:700':''}">${svg(I.location,15)} Find stock</button><button type="button" class="btn" data-catv="detail" style="border:0;border-left:1px solid var(--border);border-radius:0;${CATV==='detail'?'background:var(--accent-soft);color:var(--accent-ink);font-weight:700':''}">${svg(I.catalog,15)} Full details</button></div>
       <select class="filter" id="cen" title="Centre">${cenOpts}</select>
       <select class="filter" id="c">${cats.map(c=>`<option value="${c}">${c==='all'?'All categories':esc(c)}</option>`).join('')}</select>
       <select class="filter" id="cat-st" title="Filter by stock on hand${catCentre?'':' (choose a centre for one centre’s figures)'}">${CAT_STOCK.map(([k,l])=>`<option value="${k}"${catStock===k?' selected':''}>${l}</option>`).join('')}</select>
       <button class="btn" data-itemcheck data-q="${esc(catSearch)}" title="Find out why an item isn’t listed">${svg(I.search,15)} Can’t find an item?</button>
       ${(()=>{const n=noPpcItems().length;return `<button class="btn${catNoPpc?' primary':''}" id="cat-noppc" title="Items with no packets per box can’t be transferred, ordered or invoiced — show just those so you can fill them in">${svg(I.alert,15)} No packets / box${n?` <span class="tag" style="${catNoPpc?'background:rgba(255,255,255,.25);color:inherit':'background:var(--warn-soft,#fff4e0);color:var(--warn,#b26a00)'}">${n}</span>`:' ✓'}</button>`;})()}
       <div class="spacer"></div>
-      ${hasX('catalog.edit')?`<button class="btn" id="cat-nonstock">${svg(I.catalog,15)} Non-stock categories</button>`:''}${HELPER?'':`<button class="btn" id="cat-areas">${svg(I.location,15)} Areas &amp; aisles</button>`}<button class="btn" data-route="labels">${svg(I.receipt,15)} Shelf labels</button><button class="btn" id="cat-csv">${svg(I.receipt,15)} CSV</button><button class="btn" id="cat-xls">${svg(I.receipt,15)} Excel</button>
+      <button class="btn" id="cat-csv">${svg(I.receipt,15)} CSV</button><button class="btn" id="cat-xls">${svg(I.receipt,15)} Excel</button>
+      <details class="ssmp catmore" style="position:relative"><summary class="btn" style="list-style:none">${svg(I.settings,15)} More tools ▾</summary><div class="catmore-pop">
+      ${hasX('catalog.edit')?`<button class="btn" id="cat-nonstock">${svg(I.catalog,15)} Non-stock categories</button>`:''}${HELPER?'':`<button class="btn" id="cat-areas">${svg(I.location,15)} Areas &amp; aisles</button>`}<button class="btn" data-route="labels">${svg(I.receipt,15)} Shelf labels</button>
       ${natX('catalog.edit')?`<button class="btn${catPpcEdit?' primary':''}" id="cat-ppced" title="Unlock the Pkts/box column to change pack sizes">${svg(I.edit||I.settings,15)} ${catPpcEdit?'Done editing pack sizes':'Edit pack sizes'}</button>`:''}${natX('catalog.edit')?`<button class="btn" id="cat-dq" title="Items with no cost, no packets per box, or negative stock">${svg(I.alert,15)} Data clean-up</button>`:''}${natX('catalog.edit')?`<button class="btn" id="cat-import">${svg(I.receipt,15)} Import cost / carton</button><button class="btn" id="cat-clean">${svg(I.check,15)} Clean up catalogue</button>`:''}
-      ${can('sync.run')?`<button class="btn" data-act="sync">${svg(I.sync,16)} Sync now</button>`:''}</div><div id="list"></div>`;
+      ${can('sync.run')?`<button class="btn" data-act="sync">${svg(I.sync,16)} Sync now</button>`:''}</div></details></div><div id="cat-chips"></div><div id="list"></div>`;
   if(catCat==='__noppc'){catCat='all';catNoPpc=true;}
   document.getElementById('c').value=catCat;
   document.getElementById('cat-noppc').onclick=()=>{catNoPpc=!catNoPpc;vCatalog(v);};
@@ -8025,6 +8039,9 @@ function vCatalog(v){
   {const pe=document.getElementById('cat-ppced');if(pe)pe.onclick=()=>{catPpcEdit=!catPpcEdit;vCatalog(v);};}
   const cenSel=document.getElementById('cen');cenSel.value=catCentre;cenSel.onchange=e=>{catCentre=e.target.value;catList();};
   document.getElementById('q').oninput=e=>{catSearch=e.target.value;catList();};
+  document.getElementById('q').onkeydown=e=>{if(e.key!=='Enter')return;e.preventDefault();const q=e.target.value.trim().toLowerCase();if(!q)return;
+    const exact=(S.items||[]).filter(i=>String(i.barcode||'').toLowerCase()===q||String(i.sku||'').toLowerCase()===q);const L=exact.length?exact:catFiltered();if(L.length===1)openItem(L[0].id);};
+  v.querySelectorAll('[data-catv]').forEach(b=>b.onclick=()=>{CATV=b.dataset.catv;try{localStorage.setItem('cat.view',CATV);}catch(_){}vCatalog(v);});
   document.getElementById('c').onchange=e=>{catCat=e.target.value;catList();};
   document.getElementById('cat-st').onchange=e=>{catStock=e.target.value;catList();};
   document.getElementById('cat-csv').onclick=()=>exportCatalogue('csv');
@@ -8493,6 +8510,38 @@ document.addEventListener('click',e=>{const t=e.target;if(!t||!t.closest)return;
 document.addEventListener('keydown',e=>{const f=e.target&&e.target.closest&&e.target.closest('[data-catlocform]');if(!f)return;
   if(e.key==='Enter'){e.preventDefault();catLocSave(f.closest('[data-catloc]'),f.dataset.catlocform);}
   else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();const c=f.closest('[data-catloc]');c.innerHTML=catLocCell(c.dataset.catloc);}},true);
+
+/* ===== CATALOGUE — FIND STOCK view: where each item is stored and how much is available ===== */
+function catChipsHtml(){const C=[['all','All'],['instock','In stock'],['none','Out of stock'],['neg','Negative'],['noloc','In stock — no location']];
+  return `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px">${C.map(([k,l])=>`<button type="button" class="cf-chip${catStock===k?' on':''}" data-cfchip="${k}">${l}</button>`).join('')}</div>`;}
+function catWhere(l,id,it){const bins=(typeof binsFor==='function'?binsFor(l,id):[]).filter(b=>(+b.qty||0)>0&&((b.area||'').trim()||(b.aisle||'').trim()));
+  if(bins.length)return bins.slice(0,4).map(b=>`<span class="cf-loc">${svg(I.location,12)} ${esc([b.area,b.aisle&&('Aisle '+b.aisle)].filter(Boolean).join(' · '))}${bins.length>1?` <span class="cf-sub">${boxTxt(+b.qty,it)||b.qty}</span>`:''}</span>`).join('')+(bins.length>4?`<span class="cf-sub">+${bins.length-4} more</span>`:'');
+  const bl=binLabel(l,id);return bl?`<span class="cf-loc">${svg(I.location,12)} ${esc(bl)}</span>`:(onHand(l,id)>0?`<span class="cf-loc none">${svg(I.alert,12)} No location set</span>`:'<span class="cf-zero">—</span>');}
+function catQty(pk,it,big){const b=ppc(it)?pk/ppc(it):null;const bt=b==null?'':(Math.round(b*10)/10)+' bx';
+  return big?`<div class="cf-av ${pk<0?'cf-bad':pk===0?'cf-zero':''}">${bt||pk}</div><div class="cf-sub">${pk} pkt${pk===1?'':'s'}</div>`:`${bt||pk}`;}
+function catFindRender(list,hv,showAl,outMsg){const el=document.getElementById('list');if(!el)return;
+  const ch=document.getElementById('cat-chips');if(ch){ch.innerHTML=catChipsHtml();ch.querySelectorAll('[data-cfchip]').forEach(b=>b.onclick=()=>{catStock=b.dataset.cfchip;const s2=document.getElementById('cat-st');if(s2)s2.value=catStock;catList();});}
+  const cen=catCentre;const many=!cen;const vis=S.locations.filter(l=>visLocs().includes(l.id));
+  const MAX=400;const shown=list.slice(0,MAX);
+  const rows=shown.map(it=>{const id=it.id;let where='',avail='',bb='';
+    if(cen){const oh=onHand(cen,id),rs=Math.max(0,reservedAt(cen,id)),av=oh-rs;
+      where=catWhere(cen,id,it);
+      avail=`${catQty(av,it,true)}${rs>0?`<div class="cf-sub">${catQty(oh,it)} on hand · ${catQty(rs,it)} reserved</div>`:''}`;
+      bb=S.batches?bbCellHtml(cen,id):'<span class="cf-zero">…</span>';}
+    else{const at=vis.map(l=>({l,oh:onHand(l.id,id)})).filter(x=>x.oh!==0).sort((a,b)=>b.oh-a.oh);
+      const tot=catOnHand(it);
+      where=at.length?at.slice(0,5).map(x=>`<div style="margin-bottom:3px"><b style="font-size:12.5px">${esc(x.l.name)}</b> <span class="${x.oh<0?'cf-bad':''}" style="font-size:12.5px">${catQty(x.oh,it)}</span> ${catWhere(x.l.id,id,it)}</div>`).join('')+(at.length>5?`<div class="cf-sub">+${at.length-5} more centres</div>`:''):'<span class="cf-zero">No stock anywhere</span>';
+      avail=catQty(tot,it,true);}
+    const h=(hv&&hv[id])||null;
+    const cw=h&&cen&&!isHub(cen)?`<div class="cf-sub" style="margin-top:4px">Warehouse can send: <b>${catQty(Math.max(0,h.cw_available||0),it)}</b>${h.cw_on_order?` · on order ${catQty(h.cw_on_order,it)}${h.cw_next_eta?' (ETA '+fmtDate(h.cw_next_eta)+')':''}`:''}${showAl&&h.my_alloc_remaining!=null?` · your allocation left ${catQty(h.my_alloc_remaining,it)}`:''}</div>`:'';
+    const flags=[!hasPpc(it)?'<span class="pill p-req" title="No packets per box — can’t be transferred or ordered">No pack size</span>':'',cen&&!isHub(cen)&&!sellsAt(it,cen)?'<span class="pill p-draft" title="Not switched on for sale here in Square">Not on sale here</span>':''].filter(Boolean).join(' ');
+    return `<tr class="clickable" data-itm="${id}"><td style="min-width:220px"><div style="font-weight:700">${esc(it.name)}</div><div class="cf-sub"><span class="mono">${esc(it.sku||'—')}</span>${it.barcode?` · <span class="mono">${esc(it.barcode)}</span>`:''}${ppc(it)?` · ${ppc(it)} per box`:''}</div><div style="margin-top:3px"><span class="tag">${esc(it.category||'—')}</span> ${flags}</div></td>
+      <td>${where}</td><td class="num" style="white-space:nowrap">${avail}${cw}</td>${cen?`<td style="font-size:12.5px">${bb}</td>`:''}</tr>`;}).join('');
+  const hubMsg=catHub===false?`<div class="banner warn" style="margin-bottom:10px">${svg(I.alert,17)}<div>Central Warehouse figures couldn’t be loaded just now. <button class="btn sm" id="cat-hubretry">Try again</button></div></div>`:'';
+  el.innerHTML=hubMsg+outMsg+`<div style="font-size:12.5px;color:var(--muted);margin-bottom:6px">${list.length} item${list.length===1?'':'s'}${list.length>MAX?` — showing the first ${MAX}, search to narrow down`:''} · ${cen?`at <b>${esc(loc(cen).name)}</b>`:'all centres'} · click an item for its full stock, settings and history${cen?'':' · choose a centre to see what’s available and best-before dates'}</div>
+    ${list.length?`<div class="tablewrap"><table class="cf-tbl"><thead><tr><th>Item</th><th>${cen?'Where it’s stored':'Where the stock is'}</th><th class="num">${cen?'Available now':'Total on hand'}</th>${cen?'<th>Best-before</th>':''}</tr></thead><tbody>${rows}</tbody></table></div>`:`<div class="card empty">${svg(I.search,30)}<div>No items match. Try fewer words, or <button class="btn sm" data-itemcheck data-q="${esc(catSearch)}">Can’t find an item?</button></div></div>`}`;
+  {const hr=document.getElementById('cat-hubretry');if(hr)hr.onclick=()=>{catHub=null;loadCatHub(true).then(()=>{if(route==='catalog')catList();});};}
+  if(cen&&!S.batches&&!catList._bbLoading){catList._bbLoading=1;loadBatches().then(()=>{catList._bbLoading=0;if(route==='catalog')catList();}).catch(()=>{catList._bbLoading=0;});}}
 function catList(){
   if(catHub===null||(catHub&&catHubFor!==((catCentre&&!isHub(catCentre))?catCentre:'')))loadCatHub().then(ch=>{if(ch&&route==='catalog')catList();});
   const hv=catHub||null,showAl=!!(hv&&catCentre&&!isHub(catCentre));
@@ -8503,6 +8552,7 @@ function catList(){
   if(q0.length>=2){const shown=new Set(list.map(i=>i.id));const why=it=>it.active===false?'archived in Square':it.hidden?'hidden by Catalogue clean-up':nonStock(it)?`non-stock category “${esc(it.category||'')}”`:(scoped()&&!itemInMyRange(it))?'not on sale at your centre':(catCentre&&!sellsAt(it,catCentre)&&onHand(catCentre,it.id)<=0)?`not on sale at ${esc(loc(catCentre).name)}`:'';
     const out=(S.allItems||S.items).filter(i=>!shown.has(i.id)&&(i.name+' '+(i.sku||'')+' '+(i.barcode||'')).toLowerCase().winc(q0)).map(i=>({i,w:why(i)})).filter(x=>x.w).slice(0,8);
     if(out.length)outMsg=`<div class="banner info" style="margin-bottom:10px">${svg(I.info,17)}<div><b>${out.length} more matching item${out.length===1?'':'s'} not listed here:</b> ${out.map(x=>`<a href="#" data-itm="${x.i.id}">${esc(x.i.sku||'')} ${esc(x.i.name)}</a> <span style="color:var(--muted)">(${x.w})</span>`).join('; ')}.${out.some(x=>/non-stock/.test(x.w))&&hasX('catalog.edit')?' Non-stock categories are sales-only — change the list with <b>Non-stock categories</b>.':''}</div></div>`;}
+  if(CATV==='find'){catFindRender(list,hv,showAl,outMsg);return;}
   const hubMsg=catHub===false?`<div class="banner warn" style="margin-bottom:10px">${svg(I.alert,17)}<div>Central Warehouse figures couldn’t be loaded just now. <button class="btn sm" id="cat-hubretry">Try again</button></div></div>`:'';
   document.getElementById('list').innerHTML=hubMsg+outMsg+`<div class="tablewrap"><table><thead><tr><th>Item</th><th>Category</th><th class="num">Cost/pkt</th><th class="num">Pkts/box</th><th class="num">Price</th><th class="num">${ohLbl}</th><th class="num">In boxes</th>${hv?`<th class="num" title="Central Warehouse stock on hand right now">Warehouse on hand</th><th class="num" title="Central Warehouse stock on hand minus what is set aside for transfer requests and pending write-offs">Warehouse available</th><th class="num" title="On supplier orders (placed or shipped) coming into the Central Warehouse">Warehouse on order</th>${showAl?'<th class="num" title="Your centre’s share of Central Warehouse stock still available to request">Your allocation left</th>':''}`:''}${showLoc?'<th>Stored location</th><th>Best-before</th>':''}</tr></thead><tbody>${list.map(i=>{const t=catOnHand(i);const bl=showLoc?binLabel(catCentre,i.id):'';const bx=pktToBox(t,i);return `<tr class="clickable" data-itm="${i.id}"><td><div style="font-weight:600"><span class="icode">${esc(i.sku||'')}</span>${esc(i.name)}</div></td><td><span class="tag">${esc(i.category||'—')}</span></td><td class="num tnum">${money(i.unit_cost)}</td><td class="num tnum">${natX('catalog.edit')&&(catPpcEdit||!(i.pack_per_carton>0))?`<input type="number" min="1" step="1" data-ppc="${i.id}" value="${i.pack_per_carton||''}" placeholder="set" title="Packets per box — type and press Enter" style="width:64px;padding:4px 6px;border:1px solid ${i.pack_per_carton?'var(--border)':'var(--warn)'};border-radius:6px;background:var(--surface);color:var(--ink);text-align:right">`:(i.pack_per_carton||'<span style="color:var(--faint)">—</span>')}</td><td class="num tnum">${money(i.price)}</td><td class="num tnum">${S.stockLoaded?t:'<span style="color:var(--faint)" title="Stock is still loading">…</span>'}</td><td class="num tnum">${!S.stockLoaded?'':bx==null?'<span style="color:var(--faint)">—</span>':(Math.round(bx*100)/100)}</td>${hv?(()=>{const h=hv[i.id]||{};return `<td class="num tnum">${catPk(h.cw_on_hand||0,i)}</td><td class="num tnum"${(h.cw_reserved||0)>0?` title="${h.cw_on_hand||0} on hand − ${h.cw_reserved} reserved"`:''}>${catPk(h.cw_available!=null?Math.max(0,h.cw_available):0,i)}</td><td class="num tnum"${h.cw_next_eta?` title="Next delivery expected ${fmtDate(h.cw_next_eta)}"`:''}>${h.cw_on_order?`${catPk(h.cw_on_order,i)}${h.cw_next_eta?`<div style="font-size:10.5px;color:var(--transit)">ETA ${fmtDate(h.cw_next_eta)}</div>`:''}`:'<span style="color:var(--faint)">—</span>'}</td>${showAl?`<td class="num tnum">${h.my_alloc_remaining==null?'<span style="color:var(--faint)">—</span>':`<span style="${h.my_alloc_remaining<0?'color:var(--crit);font-weight:700':''}">${catPk(h.my_alloc_remaining,i)}</span>`}</td>`:''}`;})():''}${showLoc?`<td data-catloc="${i.id}">${catLocCell(i.id)}</td><td style="font-size:12px">${bbCellHtml(catCentre,i.id)}</td>`:''}</tr>`;}).join('')}</tbody></table></div>${!showLoc?`<div class="hint" style="margin-top:8px">Choose a centre at the top to see and set <b>locations</b> and <b>best-before dates</b>.</div>`:''}`;
   {const hr=document.getElementById('cat-hubretry');if(hr)hr.onclick=()=>{catHub=null;loadCatHub(true).then(()=>{if(route==='catalog')catList();});};}
