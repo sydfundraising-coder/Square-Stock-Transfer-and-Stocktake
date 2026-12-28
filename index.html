@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.28-2';
+const APP_VERSION='2026.12.29-1';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -3419,7 +3419,7 @@ function ssDownload(base,header,data,fmt){
 /* ---------- views ---------- */
 const PAGE={mfg:['Manufacturing','Recipes, production runs, ingredients, labels and traceability — Central Warehouse'],purchasing:['Purchasing Insights','Spend, supplier performance, what to buy now and price changes'],stockadj:['Stock Adjustments','Damaged, expired, found, wrong code or count correction — one place for every stock change'],online:['Online Orders','Square online, pickup and delivery orders for your centre — customer, items and notes'],warehouse:['Warehouse Allocation','Your share of Central Warehouse stock, allocation requests and the warehouse stock plan'],cash:['Cash on Hand','Cash counts, banking, paid outs and short / over against Square cash sales'],labels:['Shelf Labels','Barcode shelf labels, 33 per A4 sheet (70 × 27 mm)'],dashboard:['Home','Live view across your sites'],reports:['Stock Report','Stock, transfers, purchases and margins across your centres'],stockstatus:['Stock Status','Excess, reorder & dead-stock by item and category'],insights:['Centre Insights','Top sellers and movers per centre'],perf:['Sales Report','Net sales, orders and baskets from Square'],transfers:['Stock Transfers','Move stock with full transit tracking'],orders:['Purchase Orders','Order and track what’s coming in'],stocktake:['Stock Take','Live-adjusted physical counts'],adjustments:['Damage & Expiry','Report, approve and track damaged/expired stock'],freight:['Freight','Track carrier consignments (connotes)'],receipts:['Goods Receipts','Record supplier deliveries'],expiry:['Near Expiry','Stock nearing best-before across your centres'],invoices:['Sales','Invoices, customers, statements and ageing'],sales:['Sales','Invoices, customers, statements and ageing'],catalog:['Catalogue','Items, stock and storage locations'],suppliers:['Suppliers','Who you order from'],locations:['Locations','Sites and stores'],users:['Users & Roles','Access control'],audit:['Audit Log','Every action, timestamped'],settings:['Square Sync','Connection & sync']};
 /* ---------- shelf labels (70 x 27 mm, 33 per A4: 3 × 11, edge to edge) ---------- */
-const LBL={q:'',cat:'all',lines:[],src:'barcode',start:1,page:0,show:{price:true,weight:true,barcode:true},dx:0,dy:0};
+const LBL={loc:null,q:'',cat:'all',lines:[],src:'barcode',start:1,page:0,show:{price:true,weight:true,barcode:true},dx:0,dy:0};
 const LBL_COLS=3,LBL_ROWS=10,LBL_PER=33;
 function lblWStore(){try{return JSON.parse(localStorage.getItem('lbl.weights')||'{}');}catch(e){return {};}}
 function lblWSave(id,v){try{const m=lblWStore();if(v)m[id]=v;else delete m[id];localStorage.setItem('lbl.weights',JSON.stringify(m));}catch(e){}}
@@ -3468,13 +3468,18 @@ function lblSheets(){const c=lblCells();return Math.max(1,Math.ceil(c.length/LBL
 function lblSheetHtml(cells,p,preview){let h='';for(let i=0;i<LBL_PER;i++){const idx=p*LBL_PER+i;const ln=cells[idx];
   if(ln)h+=lblLabelHtml(ln);else if(preview&&p===0&&i<LBL.start-1)h+=`<div class="lb lb-skip" data-lbstart="${i+1}"></div>`;else h+=`<div class="lb lb-empty"${preview&&p===0?` data-lbstart="${i+1}"`:''}></div>`;}
   return `<div class="lblsheet">${h}</div>`;}
-function lblAdd(id,copies){const it=item(id);if(!it||!it.id)return;const ex=LBL.lines.find(l=>l.id===id);if(ex){ex.copies=(ex.copies|0)+(copies||1);return;}LBL.lines.push({id,copies:copies||1,weight:lblDefaultWeight(it),price:it.price!=null?Number(it.price):''});}
+/* label price = the chosen centre's own Square price (migration 147) when it has one, else the normal price */
+function lblPriceFor(it){if(!it)return '';const l=LBL.loc;if(l&&it.loc_prices&&it.loc_prices[l]!=null)return Number(it.loc_prices[l]);return it.price!=null?Number(it.price):'';}
+function lblCentreOpts(){return S.locations.filter(l=>visLocs().includes(l.id)&&l.active!==false).sort((a,b)=>String(a.name).localeCompare(String(b.name)));}
+function lblAdd(id,copies){const it=item(id);if(!it||!it.id)return;const ex=LBL.lines.find(l=>l.id===id);if(ex){ex.copies=(ex.copies|0)+(copies||1);return;}LBL.lines.push({id,copies:copies||1,weight:lblDefaultWeight(it),price:lblPriceFor(it)});}
 function vLabels(v){
+  if(LBL.loc===null)LBL.loc=scoped()?(HOME||(lblCentreOpts()[0]||{}).id||''):'';
   const cats=['all',...new Set(S.items.map(i=>i.category).filter(Boolean))];
   v.innerHTML=`<div class="banner info">${svg(I.info,17)}<div>Print shelf labels with <b>barcode</b>, <b>item</b>, <b>weight</b> and <b>price</b>. Size <b>70 × 27 mm</b>, 33 per A4 sheet (3 across, 11 down). When printing choose <b>A4</b>, <b>Actual size / 100%</b> and <b>Margins: None</b>.</div></div>
   <div class="lbl-layout">
     <div class="card pad lbl-pick"><div class="lbl-h"><h3>1. Choose items</h3></div>
       <div class="toolbar" style="margin-bottom:10px"><div class="search" style="max-width:none">${svg(I.search,16)}<input id="lbl-q" placeholder="Search name, SKU or barcode…" value="${esc(LBL.q)}"></div>
+        <select class="filter" id="lbl-loc" title="Prices on the labels come from this centre’s Square price"><option value="">Normal Square price</option>${lblCentreOpts().map(l=>`<option value="${l.id}"${LBL.loc===l.id?' selected':''}>Prices for ${esc(l.name)}</option>`).join('')}</select>
         <select class="filter" id="lbl-cat">${cats.map(c=>`<option value="${esc(c)}"${c===LBL.cat?' selected':''}>${c==='all'?'All categories':esc(c)}</option>`).join('')}</select></div>
       <div id="lbl-items" class="lbl-items"></div>
       <button class="btn sm" id="lbl-addall" style="margin-top:10px">${svg(I.plus,14)} Add all shown</button></div>
@@ -3501,6 +3506,8 @@ function vLabels(v){
   document.getElementById('lbl-src').value=LBL.src;
   document.getElementById('lbl-q').oninput=e=>{LBL.q=e.target.value;lblItems();};
   document.getElementById('lbl-cat').onchange=e=>{LBL.cat=e.target.value;lblItems();};
+  document.getElementById('lbl-loc').onchange=e=>{LBL.loc=e.target.value;let n=0;LBL.lines.forEach(ln=>{if(ln.manual)return;const p=lblPriceFor(item(ln.id));if(p!==ln.price){ln.price=p;n++;}});
+    lblItems();lblQueue();lblPreview();toast(LBL.loc?`Label prices now from ${loc(LBL.loc).name}${n?` — ${n} label${n===1?'':'s'} updated`:''}`:'Label prices now the normal Square price');};
   document.getElementById('lbl-src').onchange=e=>{LBL.src=e.target.value;lblQueue();lblPreview();};
   v.querySelectorAll('[data-lbshow]').forEach(c=>c.onchange=()=>{LBL.show[c.dataset.lbshow]=c.checked;lblPreview();});
   document.getElementById('lbl-addall').onclick=()=>{const list=lblFiltered();if(!list.length)return;if(list.length>60&&!confirm('Add '+list.length+' items (one label each)?'))return;list.forEach(it=>lblAdd(it.id,1));lblQueue();lblPreview();};
@@ -3517,7 +3524,7 @@ function vLabels(v){
 }
 function lblFiltered(){const q=LBL.q.trim().toLowerCase();return S.items.filter(i=>i.active!==false&&(LBL.cat==='all'||i.category===LBL.cat)&&(!q||(i.name||'').toLowerCase().winc(q)||(i.sku||'').toLowerCase().winc(q)||String(i.barcode||'').includes(q))).sort((a,b)=>(a.name||'').localeCompare(b.name||''));}
 function lblItems(){const el=document.getElementById('lbl-items');if(!el)return;const list=lblFiltered();const _st=el.scrollTop,_ct=(document.querySelector('.content')||{}).scrollTop;requestAnimationFrame(()=>{el.scrollTop=_st;const c=document.querySelector('.content');if(c&&_ct!=null)c.scrollTop=_ct;});
-  el.innerHTML=list.length?list.slice(0,300).map(it=>{const inQ=LBL.lines.some(l=>l.id===it.id);return `<div class="lbl-it"><div class="lbl-it-t"><div class="nm"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div><div class="mono sub">${it.price?money(it.price):''}</div></div><button class="btn sm${inQ?'':' primary'}" data-lbadd="${it.id}">${inQ?`${svg(I.plus,13)} 1 more`:`${svg(I.plus,13)} Add`}</button></div>`;}).join('')+(list.length>300?`<div class="hint" style="padding:8px">Showing 300 of ${list.length}. Narrow the search to see more.</div>`:''):`<div class="empty" style="padding:26px">${svg(I.search,26)}<div>No items match.</div></div>`;
+  el.innerHTML=list.length?list.slice(0,300).map(it=>{const inQ=LBL.lines.some(l=>l.id===it.id);return `<div class="lbl-it"><div class="lbl-it-t"><div class="nm"><span class="icode">${esc(it.sku||'')}</span>${esc(it.name)}</div><div class="mono sub">${(()=>{const p=lblPriceFor(it);const own=LBL.loc&&it.loc_prices&&it.loc_prices[LBL.loc]!=null;return p?money(p)+(own?' <span style="color:var(--accent-ink,var(--accent));font-weight:700" title="This centre’s own price">centre price</span>':''):'';})()}</div></div><button class="btn sm${inQ?'':' primary'}" data-lbadd="${it.id}">${inQ?`${svg(I.plus,13)} 1 more`:`${svg(I.plus,13)} Add`}</button></div>`;}).join('')+(list.length>300?`<div class="hint" style="padding:8px">Showing 300 of ${list.length}. Narrow the search to see more.</div>`:''):`<div class="empty" style="padding:26px">${svg(I.search,26)}<div>No items match.</div></div>`;
   el.querySelectorAll('[data-lbadd]').forEach(b=>b.onclick=()=>{lblAdd(b.dataset.lbadd,1);lblItems();lblQueue();lblPreview();});}
 function lblQueue(){const el=document.getElementById('lbl-queue');if(!el)return;const n=lblTotal();
   const cnt=document.getElementById('lbl-count');if(cnt)cnt.textContent=n?(n+(n===1?' label':' labels')):'None yet';
@@ -3525,7 +3532,7 @@ function lblQueue(){const el=document.getElementById('lbl-queue');if(!el)return;
   el.innerHTML=`<div class="lines-scroll"><div class="lbl-qh"><span>Item</span><span>Weight</span><span>Price ($)</span><span>Labels</span><span></span></div>${LBL.lines.map((l,ix)=>{const it=item(l.id);const code=lblCode(it);return `<div class="lbl-qr"><div class="lbl-it-t"><div class="nm">${esc(it.name||'')}</div><div class="mono sub">${code?esc(code):'<span style="color:var(--crit)">No code</span>'}</div></div>
     <input data-lbw="${ix}" value="${esc(l.weight||'')}" placeholder="e.g. 250g"><input data-lbp="${ix}" type="number" min="0" step="0.01" value="${l.price===''?'':Number(l.price).toFixed(2)}" placeholder="0.00"><input data-lbc="${ix}" type="number" min="0" step="1" value="${l.copies}"><button class="rm" data-lbrm="${ix}" title="Remove">${svg(I.x,15)}</button></div>`;}).join('')}</div>`;
   el.querySelectorAll('[data-lbw]').forEach(i=>i.oninput=()=>{const l=LBL.lines[+i.dataset.lbw];l.weight=i.value.trim();lblWSave(l.id,l.weight!==lblGuessWeight(item(l.id).name)?l.weight:'');lblPreview();});
-  el.querySelectorAll('[data-lbp]').forEach(i=>i.oninput=()=>{LBL.lines[+i.dataset.lbp].price=i.value===''?'':parseFloat(i.value);lblPreview();});
+  el.querySelectorAll('[data-lbp]').forEach(i=>i.oninput=()=>{const ln=LBL.lines[+i.dataset.lbp];ln.price=i.value===''?'':parseFloat(i.value);ln.manual=true;lblPreview();});
   el.querySelectorAll('[data-lbc]').forEach(i=>i.oninput=()=>{LBL.lines[+i.dataset.lbc].copies=Math.max(0,parseInt(i.value,10)||0);const n=lblTotal();if(cnt)cnt.textContent=n?(n+(n===1?' label':' labels')):'None yet';lblPreview();});
   el.querySelectorAll('[data-lbrm]').forEach(b=>b.onclick=()=>{LBL.lines.splice(+b.dataset.lbrm,1);lblItems();lblQueue();lblPreview();});}
 function lblPreview(){const st=document.getElementById('lbl-stage');if(!st)return;const cells=lblCells();const N=lblSheets();if(LBL.page>N-1)LBL.page=N-1;
