@@ -31,7 +31,7 @@
 /* SEARCH: every word typed must appear (any order) — "nf paneer" finds "NF RTE SHAHI PANEER 300 GM" */
 if(!String.prototype.winc)Object.defineProperty(String.prototype,'winc',{value:function(q){const t=String(this).toLowerCase();q=String(q==null?'':q).toLowerCase().trim();if(!q)return true;if(t.includes(q))return true;const w=q.split(/\s+/).filter(Boolean);return w.length>1&&w.every(x=>t.includes(x));},enumerable:false,writable:true,configurable:true});
 const DOC_FROM_URL=(()=>{try{return new URLSearchParams(location.search).get('doc')||'';}catch(e){return '';}})();
-const APP_VERSION='2026.12.29-1';
+const APP_VERSION='2026.12.29-2';
 const APP_VERSION_NOTE='New: Stock Adjustments — move between codes (with conversion), found stock, corrections; approval, Square labels, best-before carried over, upload & export';
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-appver]').forEach(el=>{el.textContent='Version '+APP_VERSION;el.title=(el.title?el.title+'\n':'')+APP_VERSION_NOTE;});});
 </script>
@@ -3472,14 +3472,21 @@ function lblSheetHtml(cells,p,preview){let h='';for(let i=0;i<LBL_PER;i++){const
 function lblPriceFor(it){if(!it)return '';const l=LBL.loc;if(l&&it.loc_prices&&it.loc_prices[l]!=null)return Number(it.loc_prices[l]);return it.price!=null?Number(it.price):'';}
 function lblCentreOpts(){return S.locations.filter(l=>visLocs().includes(l.id)&&l.active!==false).sort((a,b)=>String(a.name).localeCompare(String(b.name)));}
 function lblAdd(id,copies){const it=item(id);if(!it||!it.id)return;const ex=LBL.lines.find(l=>l.id===id);if(ex){ex.copies=(ex.copies|0)+(copies||1);return;}LBL.lines.push({id,copies:copies||1,weight:lblDefaultWeight(it),price:lblPriceFor(it)});}
+(function(){const st=document.createElement('style');st.textContent=`.lbl-locbox{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#fff7e6;border:2px solid #f59e0b;border-radius:12px;padding:10px 12px;margin:0 0 12px}
+  .lbl-locbox label{display:flex;align-items:center;gap:6px;font-weight:800;font-size:14px;color:#78350f}
+  .lbl-locbox select{flex:1 1 200px;min-width:180px;font-weight:700;font-size:14px;border:2px solid #f59e0b;border-radius:9px;padding:7px 10px;background:#fff;color:#1f2933}
+  .lbl-locbox select:focus{outline:none;box-shadow:0 0 0 3px rgba(245,158,11,.3)}
+  .lbl-lochint{flex-basis:100%;font-size:12px;color:#92400e}
+  [data-theme="dark"] .lbl-locbox{background:rgba(245,158,11,.12)}[data-theme="dark"] .lbl-locbox label,[data-theme="dark"] .lbl-lochint{color:#fcd34d}[data-theme="dark"] .lbl-locbox select{background:var(--surface);color:var(--ink)}`;document.head.appendChild(st);})();
 function vLabels(v){
   if(LBL.loc===null)LBL.loc=scoped()?(HOME||(lblCentreOpts()[0]||{}).id||''):'';
   const cats=['all',...new Set(S.items.map(i=>i.category).filter(Boolean))];
   v.innerHTML=`<div class="banner info">${svg(I.info,17)}<div>Print shelf labels with <b>barcode</b>, <b>item</b>, <b>weight</b> and <b>price</b>. Size <b>70 × 27 mm</b>, 33 per A4 sheet (3 across, 11 down). When printing choose <b>A4</b>, <b>Actual size / 100%</b> and <b>Margins: None</b>.</div></div>
   <div class="lbl-layout">
     <div class="card pad lbl-pick"><div class="lbl-h"><h3>1. Choose items</h3></div>
+      <div class="lbl-locbox"><label for="lbl-loc">${svg(I.location,16)} Label prices for</label><select id="lbl-loc" title="Prices on the labels come from this centre’s Square price"><option value="">Normal Square price</option>${lblCentreOpts().map(l=>`<option value="${l.id}"${LBL.loc===l.id?' selected':''}>Prices for ${esc(l.name)}</option>`).join('')}</select><span class="lbl-lochint">${LBL.loc?'Using this centre’s own Square prices where set':'Using the normal Square price'}</span></div>
       <div class="toolbar" style="margin-bottom:10px"><div class="search" style="max-width:none">${svg(I.search,16)}<input id="lbl-q" placeholder="Search name, SKU or barcode…" value="${esc(LBL.q)}"></div>
-        <select class="filter" id="lbl-loc" title="Prices on the labels come from this centre’s Square price"><option value="">Normal Square price</option>${lblCentreOpts().map(l=>`<option value="${l.id}"${LBL.loc===l.id?' selected':''}>Prices for ${esc(l.name)}</option>`).join('')}</select>
+
         <select class="filter" id="lbl-cat">${cats.map(c=>`<option value="${esc(c)}"${c===LBL.cat?' selected':''}>${c==='all'?'All categories':esc(c)}</option>`).join('')}</select></div>
       <div id="lbl-items" class="lbl-items"></div>
       <button class="btn sm" id="lbl-addall" style="margin-top:10px">${svg(I.plus,14)} Add all shown</button></div>
@@ -3507,6 +3514,7 @@ function vLabels(v){
   document.getElementById('lbl-q').oninput=e=>{LBL.q=e.target.value;lblItems();};
   document.getElementById('lbl-cat').onchange=e=>{LBL.cat=e.target.value;lblItems();};
   document.getElementById('lbl-loc').onchange=e=>{LBL.loc=e.target.value;let n=0;LBL.lines.forEach(ln=>{if(ln.manual)return;const p=lblPriceFor(item(ln.id));if(p!==ln.price){ln.price=p;n++;}});
+    {const h=document.querySelector('.lbl-lochint');if(h)h.textContent=LBL.loc?'Using this centre’s own Square prices where set':'Using the normal Square price';}
     lblItems();lblQueue();lblPreview();toast(LBL.loc?`Label prices now from ${loc(LBL.loc).name}${n?` — ${n} label${n===1?'':'s'} updated`:''}`:'Label prices now the normal Square price');};
   document.getElementById('lbl-src').onchange=e=>{LBL.src=e.target.value;lblQueue();lblPreview();};
   v.querySelectorAll('[data-lbshow]').forEach(c=>c.onchange=()=>{LBL.show[c.dataset.lbshow]=c.checked;lblPreview();});
